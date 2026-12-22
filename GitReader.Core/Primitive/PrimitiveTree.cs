@@ -21,7 +21,7 @@ namespace GitReader.Primitive;
 public enum PrimitiveModeFlags
 {
     /// <summary>
-    /// Represents a tree object.
+    /// Represents a symbolic link (Git mode 120000).
     /// </summary>
     Tree = 0xa000,
     
@@ -117,7 +117,7 @@ public enum PrimitiveSpecialModes
     SubModule,
     
     /// <summary>
-    /// Tree object.
+    /// Symbolic link, stored as a blob containing its target path.
     /// </summary>
     Tree,
 }

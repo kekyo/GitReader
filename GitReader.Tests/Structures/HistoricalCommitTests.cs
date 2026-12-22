@@ -1,0 +1,78 @@
+// Copyright (c) Kouji Matsui (@kozy_kekyo, @kekyo@mi.kekyo.net)
+// Licensed under Apache-v2: https://opensource.org/licenses/Apache-2.0
+
+using GitReader.Primitive;
+using NUnit.Framework;
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace GitReader.Structures;
+
+public sealed class HistoricalCommitTests
+{
+    private readonly string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+    private string tree = null!;
+
+    private async Task<string> GitAsync(string args) =>
+        (await TestUtilities.RunGitCommandWithOutputAsync(path, args)).Trim();
+
+    [SetUp]
+    public async Task CreateTree()
+    {
+        Directory.CreateDirectory(path);
+        await GitAsync("init");
+        File.WriteAllBytes(Path.Combine(path, "target"), Encoding.ASCII.GetBytes("../README"));
+        var blob = await GitAsync("hash-object -w target");
+        await GitAsync($"update-index --add --cacheinfo 120000,{blob},link");
+        tree = await GitAsync("write-tree");
+    }
+
+    [TearDown]
+    public void RemoveRepository() => Directory.Delete(path, true);
+
+    private async Task<Hash> WriteCommitAsync(bool legacy)
+    {
+        var bytes = Encoding.UTF8.GetBytes(
+            $"tree {tree}\nauthor A~ <a@example.org> 1700000000 +0000\n" +
+            "committer B <b@example.org> 1700000001 +0000\n\nmessage~");
+        // As in the git/git history, there is no encoding declaration.
+        if (legacy)
+            for (var i = 0; i < bytes.Length; ++i)
+                if (bytes[i] == '~')
+                    bytes[i] = 0xe5;
+        File.WriteAllBytes(Path.Combine(path, "raw"), bytes);
+        var id = await GitAsync("hash-object -t commit -w raw");
+        await GitAsync($"update-ref HEAD {id}");
+        return Hash.Parse(id);
+    }
+
+    /// <summary>Undeclared invalid UTF-8 in historical commits must not interrupt traversal.</summary>
+    [Test]
+    public async Task LegacyText()
+    {
+        var id = await WriteCommitAsync(true);
+        using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        var commit = (await repository.GetCommitAsync(id))!.Value;
+        Assert.That(commit.Author.Name, Is.EqualTo("A\ufffd"));
+        Assert.That(commit.Message, Is.EqualTo("message\ufffd"));
+        Assert.That(commit.TreeRoot.ToString(), Is.EqualTo(tree));
+    }
+
+    /// <summary>A link is a blob containing the target path, even if the target is absent.</summary>
+    [Test]
+    public async Task SymbolicLink()
+    {
+        var id = await WriteCommitAsync(false);
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var commit = await repository.GetCommitAsync(id);
+        var root = await commit!.GetTreeRootAsync();
+        Assert.That(root.Children.Count, Is.EqualTo(1));
+        var entry = root.Children.Single();
+        Assert.That(entry.Name, Is.EqualTo("link"));
+        using var reader = new StreamReader(await ((TreeBlobEntry)entry).OpenBlobAsync());
+        Assert.That(await reader.ReadToEndAsync(), Is.EqualTo("../README"));
+    }
+}
