@@ -17,9 +17,12 @@ internal sealed class TagFileSystem : IFileSystem
     internal int IndexLists, IndexOpens, PackOpens, LooseOpens, Live;
     internal int DeltaReads, DeltaHeaders;
     internal long Bytes;
+    internal Func<string, CancellationToken, Task>? BeforePackOpen;
 
     public async Task<Stream> OpenAsync(string path, bool isSeekable, CancellationToken ct)
     {
+        if (BeforePackOpen is { } before && path.EndsWith(".pack", StringComparison.Ordinal))
+            await before(path, ct);
         var stream = await inner.OpenAsync(path, isSeekable, ct);
         if (!inner.ToPosixPath(path).Contains("/objects/"))
             return stream;
