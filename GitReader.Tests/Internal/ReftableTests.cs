@@ -1,0 +1,78 @@
+﻿////////////////////////////////////////////////////////////////////////////
+//
+// GitReader - Lightweight Git local repository traversal library.
+// Copyright (c) Kouji Matsui (@kozy_kekyo, @kekyo@mi.kekyo.net)
+//
+// Licensed under Apache-v2: https://opensource.org/licenses/Apache-2.0
+//
+////////////////////////////////////////////////////////////////////////////
+
+using GitReader.IO;
+using NUnit.Framework;
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace GitReader.Internal;
+
+public sealed class ReftableTests
+{
+    private static string GitPath =>
+        Path.Combine(RepositoryTestsSetUp.GetBasePath("reftable"), ".git");
+
+    private static Task<ReftableStack> ReadAsync(string path, CancellationToken ct = default) =>
+        ReftableStack.ReadAsync(path, new StandardFileSystem(4096), new BufferPool(), ct);
+
+    [Test]
+    public async Task MergeGitTables()
+    {
+        // Git 2.50.1, reftable.blockSize=384, pack-refs --all followed by
+        // an update and a deletion. Expected values from git for-each-ref.
+        var refs = (await ReadAsync(GitPath)).References;
+        Assert.That(refs["HEAD"].Target, Is.EqualTo("refs/heads/main"));
+        Assert.That(refs.Keys.Count(name => name.StartsWith("refs/heads/", StringComparison.Ordinal)), Is.EqualTo(40));
+        Assert.That(refs.ContainsKey("refs/heads/obsolete"), Is.False);
+        Assert.That(refs["refs/heads/main"].Hash.ToString(), Is.EqualTo("1f2b9e5643abce514a6252bb93592f845d27e234"));
+        Assert.That(refs["refs/heads/moved"].Hash, Is.EqualTo(refs["refs/heads/main"].Hash));
+        Assert.That(refs["refs/heads/Topic"].Hash, Is.Not.EqualTo(refs["refs/heads/topic"].Hash));
+        Assert.That(refs["refs/remotes/origin/HEAD"].Target, Is.EqualTo("refs/remotes/origin/main"));
+        Assert.That(refs["refs/tags/v2"].Hash.ToString(), Is.EqualTo("c185dd8a17b9efb432034538333ad6bf3da71879"));
+        Assert.That(refs["refs/tags/v2"].Peeled, Is.EqualTo(refs["refs/heads/main"].Hash));
+        Assert.That(refs["refs/tags/v1"].Peeled, Is.Null);
+    }
+
+    [TestCase(0)]   // Magic
+    [TestCase(4)]   // Version
+    [TestCase(27)]  // Length
+    [TestCase(28)]  // First record cannot reuse a previous key
+    [TestCase(-1)]  // Footer checksum
+    public void RejectCorruptBlocks(int offset)
+    {
+        var path = RepositoryTestsSetUp.GetBasePath(Guid.NewGuid().ToString("N"));
+        var table = Directory.CreateDirectory(Path.Combine(path, "reftable"));
+        var source = Path.Combine(GitPath, "reftable");
+        var name = File.ReadAllLines(Path.Combine(source, "tables.list"))[0];
+        var data = File.ReadAllBytes(Path.Combine(source, name));
+        data[offset < 0 ? data.Length + offset : offset] ^= 0xff;
+        File.WriteAllBytes(Path.Combine(table.FullName, name), data);
+        File.WriteAllText(Path.Combine(table.FullName, "tables.list"), name + "\n");
+        Assert.ThrowsAsync<InvalidDataException>(async () => await ReadAsync(path));
+    }
+
+    [TestCase("../escape.ref")]
+    [TestCase("missing.ref")]
+    public void RejectInvalidTableList(string name)
+    {
+        var path = RepositoryTestsSetUp.GetBasePath(Guid.NewGuid().ToString("N"));
+        var table = Directory.CreateDirectory(Path.Combine(path, "reftable"));
+        File.WriteAllText(Path.Combine(table.FullName, "tables.list"), name + "\n");
+        Assert.ThrowsAsync<InvalidDataException>(async () => await ReadAsync(path));
+    }
+
+    [Test]
+    public void CancelBeforeLoading() =>
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+            await ReadAsync(GitPath, new CancellationToken(true)));
+}
