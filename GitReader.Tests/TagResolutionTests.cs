@@ -14,6 +14,8 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace GitReader;
@@ -133,8 +135,58 @@ public sealed class TagResolutionTests
         using var repository = await Repository.Factory.OpenStructureAsync(path);
         var missing = Hash.Parse("1234567890123456789012345678901234567890");
         var tag = new Tag(new WeakReference(repository), missing, ObjectTypes.Commit,
-            repository.Head!.Head, "gone", null);
+            repository.Head!.Head, "gone");
         var error = Assert.ThrowsAsync<InvalidDataException>(async () => await tag.GetAnnotationAsync());
         Assert.That(error!.Message, Does.Contain(missing.ToString()));
+    }
+
+    /// <summary>Reading a target must not fetch an annotation or cache a canceled request.</summary>
+    [Test]
+    public async Task LazyAnnotation()
+    {
+        var body = "日本語 👋\n\n" + new string('x', 32768) +
+            "\n-----BEGIN PGP SIGNATURE-----\nfixture\n-----END PGP SIGNATURE-----\n";
+        File.WriteAllText(Path.Combine(path, "message"), body, new UTF8Encoding(false));
+        await Git("tag -a --cleanup=verbatim -F message v1");
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var tag = repository.Tags["v1"];
+        Assert.That(tag.HasAnnotation, Is.True);
+        Assert.That(tag.Type, Is.EqualTo(ObjectTypes.Commit));
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        Assert.CatchAsync<OperationCanceledException>(async () => await tag.GetAnnotationAsync(cts.Token));
+        var results = await Task.WhenAll(Enumerable.Range(0, 32).Select(_ => tag.GetAnnotationAsync()));
+        Assert.That(results.All(a => ReferenceEquals(results[0], a)), Is.True);
+        Assert.That(results[0].Message, Is.EqualTo(body));
+        Assert.That(results[0].Tagger!.Value.Name, Is.EqualTo("Reader"));
+        repository.Dispose();
+        Assert.That(await tag.GetAnnotationAsync(), Is.SameAs(results[0]));
+    }
+
+    /// <summary>A failed first read must not prevent retrieving the restored object.</summary>
+    [Test]
+    public async Task RetryAnnotation()
+    {
+        await Git("tag -a -m message v1");
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var tag = repository.Tags["v1"];
+        var id = tag.TagHash!.Value.ToString();
+        var file = Path.Combine(path, ".git", "objects", id.Substring(0, 2), id.Substring(2));
+        var saved = File.ReadAllBytes(file);
+        await RemoveObjectAsync("refs/tags/v1");
+        Assert.ThrowsAsync<InvalidDataException>(async () => await tag.GetAnnotationAsync());
+        File.WriteAllBytes(file, saved);
+        Assert.That((await tag.GetAnnotationAsync()).Message, Is.EqualTo("message\n"));
+    }
+
+    /// <summary>Unloaded annotations require an open repository.</summary>
+    [Test]
+    public async Task DisposedBeforeAnnotation()
+    {
+        await Git("tag -a -m message v1");
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var tag = repository.Tags["v1"];
+        repository.Dispose();
+        Assert.ThrowsAsync<InvalidOperationException>(async () => await tag.GetAnnotationAsync());
     }
 }

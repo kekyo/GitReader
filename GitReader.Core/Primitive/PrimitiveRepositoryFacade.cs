@@ -124,24 +124,25 @@ internal static class PrimitiveRepositoryFacade
     /// <param name="repository">The repository.</param>
     /// <param name="tagReference">The tag reference.</param>
     /// <param name="ct">The cancellation token.</param>
+    /// <param name="includeAnnotation">Read the outer annotation when requested.</param>
     /// <returns>A task that returns the primitive tag.</returns>
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
     public static async ValueTask<PrimitiveTag> GetTagAsync(
         Repository repository,
         PrimitiveTagReference tagReference,
-        CancellationToken ct)
+        CancellationToken ct, bool includeAnnotation = true)
 #else
     public static async Task<PrimitiveTag> GetTagAsync(
         Repository repository,
         PrimitiveTagReference tagReference,
-        CancellationToken ct)
+        CancellationToken ct, bool includeAnnotation = true)
 #endif
     {
         // A peeled ID identifies the final object, but neither its type nor
         // the annotation. Read the outer tag even for packed refs and reftables.
         var name = tagReference.Name;
         if (await RepositoryAccessor.ReadTagAsync(
-            repository, tagReference.ObjectOrCommitHash, name, ct) is not { } outer)
+            repository, tagReference.ObjectOrCommitHash, name, ct, includeAnnotation) is not { } outer)
         {
             // Repositories without local objects can still enumerate references,
             // but there is no reliable fallback type for a missing object.
@@ -158,7 +159,7 @@ internal static class PrimitiveRepositoryFacade
             {
                 throw new InvalidDataException($"Circular tag reference: {name}");
             }
-            target = await RepositoryAccessor.ReadTagAsync(repository, target.Hash, name, ct) ??
+            target = await RepositoryAccessor.ReadTagAsync(repository, target.Hash, name, ct, false) ??
                 throw new InvalidDataException($"Missing nested tag: {target.Hash}");
         }
         return new PrimitiveTag(target.Hash, target.Type, name, outer.Tagger, outer.Message);

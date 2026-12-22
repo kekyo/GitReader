@@ -7,6 +7,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
+using GitReader.Internal;
 using System;
 using System.ComponentModel;
 
@@ -19,7 +20,8 @@ public sealed class Tag :
     IEquatable<Tag>, IInternalCommitReference
 {
     private readonly WeakReference rwr;
-    internal Annotation? annotation;
+    internal volatile Annotation? annotation;
+    internal AsyncLock? annotationLock;
 
     /// <summary>
     /// The hash of the tag object itself (for annotated tags). Null for lightweight tags.
@@ -51,17 +53,15 @@ public sealed class Tag :
     /// <param name="type">The type of the object that this tag points to.</param>
     /// <param name="objectHash">The hash of the object that this tag points to.</param>
     /// <param name="name">The name of the tag.</param>
-    /// <param name="annotation">The annotation for annotated tags.</param>
     internal Tag(
         WeakReference rwr, Hash? tagHash, ObjectTypes type,
-        Hash objectHash, string name, Annotation? annotation)
+        Hash objectHash, string name)
     {
         this.rwr = rwr;
         this.TagHash = tagHash;
         this.Type = type;
         this.ObjectHash = objectHash;
         this.Name = name;
-        this.annotation = annotation;
     }
 
     WeakReference IRepositoryReference.Repository =>

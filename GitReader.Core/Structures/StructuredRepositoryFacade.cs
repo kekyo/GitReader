@@ -104,15 +104,15 @@ internal static class StructuredRepositoryFacade
         var tags = await repository.concurrentScope.WhenAll(ct,
             tagReferences.Select(async tagReference =>
             {
-                var primitiveTag = await PrimitiveRepositoryFacade.GetTagAsync(repository, tagReference, ct);
+                var primitiveTag = await PrimitiveRepositoryFacade.GetTagAsync(
+                    repository, tagReference, ct, includeAnnotation: false);
                 
                 // TagHash is the hash of the tag object itself (for annotated tags), or null for lightweight tags
                 var tagHash = primitiveTag.Hash.Equals(tagReference.ObjectOrCommitHash) ?
                     (Hash?)null : tagReference.ObjectOrCommitHash;
                 
                 return new Tag(rwr, tagHash,
-                    primitiveTag.Type, primitiveTag.Hash, primitiveTag.Name,
-                    primitiveTag.Message != null ? new Annotation(primitiveTag.Tagger, primitiveTag.Message) : null);
+                    primitiveTag.Type, primitiveTag.Hash, primitiveTag.Name);
             }));
 
         return tags.
@@ -240,29 +240,33 @@ internal static class StructuredRepositoryFacade
         Tag tag,
         CancellationToken ct)
     {
-        if (tag.annotation is not { } annotation)
+        if (tag.annotation is { } cached)
         {
-            if (tag.TagHash is { } tagHash)
-            {
-                var (repository, _) = GetRelatedRepository(tag);
-
-                var t = await RepositoryAccessor.ReadTagAsync(
-                    repository, tagHash, tag.Name, ct);
-
-                if (t is not { } value || value.Message == null)
-                {
-                    throw new InvalidDataException($"Missing tag object: {tagHash} ({tag.Name})");
-                }
-                annotation = new(value.Tagger, value.Message);
-                Interlocked.CompareExchange(ref tag.annotation, annotation, null);
-            }
-            else
-            {
-                throw new InvalidOperationException(
-                    $"Tag {tag.Name} does not have annotation.");
-            }
+            return cached;
         }
-        return annotation;
+        if (tag.TagHash is not { } tagHash)
+        {
+            throw new InvalidOperationException($"Tag {tag.Name} does not have annotation.");
+        }
+        ct.ThrowIfCancellationRequested();
+        var gate = tag.annotationLock;
+        if (gate == null)
+        {
+            gate = new AsyncLock();
+            gate = Interlocked.CompareExchange(ref tag.annotationLock, gate, null) ?? gate;
+        }
+        using var _ = await gate.LockAsync(ct);
+        if (tag.annotation is { } loaded)
+        {
+            return loaded;
+        }
+        var repository = GetRelatedRepository(tag).Repository;
+        var t = await RepositoryAccessor.ReadTagAsync(repository, tagHash, tag.Name, ct);
+        if (t is not { } value || value.Message == null)
+        {
+            throw new InvalidDataException($"Missing tag object: {tagHash} ({tag.Name})");
+        }
+        return tag.annotation = new Annotation(value.Tagger, value.Message);
     }
 
     public static async Task<Commit?> GetPrimaryParentAsync(
