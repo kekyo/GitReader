@@ -12,7 +12,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -53,7 +52,7 @@ internal sealed class ObjectAccessor : IDisposable
     private readonly string objectsBasePath;
     private readonly string packedBasePath;
     private readonly AsyncLock locker = new();
-    private readonly Dictionary<string, IndexEntry> indexCache = new();
+    private volatile IndexEntry[]? indexCache;
     private readonly LinkedList<ObjectStreamCacheHolder> streamLRUCache = new();
     private readonly Timer streamLRUCacheExhaustTimer;
 #if DEBUG
@@ -87,7 +86,7 @@ internal sealed class ObjectAccessor : IDisposable
     {
         using var _ = this.locker.Lock();
 
-        this.indexCache.Clear();
+        this.indexCache = null;
 
         lock (this.streamLRUCache)
         {
@@ -201,41 +200,42 @@ internal sealed class ObjectAccessor : IDisposable
 
     private sealed class IndexEntry
     {
-        public readonly string BaseFileName;
+        public readonly string PackPath;
         public readonly Dictionary<Hash, ObjectEntry> ObjectEntries;
 
         public IndexEntry(
-            string baseFileName, Dictionary<Hash, ObjectEntry> entries)
+            string packPath, Dictionary<Hash, ObjectEntry> entries)
         {
-            this.BaseFileName = baseFileName;
+            this.PackPath = packPath;
             this.ObjectEntries = entries;
         }
     }
 
-    private async Task<IndexEntry> GetOrCacheIndexEntryAsync(
-        string indexFileRelativePath, CancellationToken ct)
+    private async Task<IndexEntry[]> LoadIndexesAsync(
+        IndexEntry[]? previous, CancellationToken ct)
     {
         using var _ = await this.locker.LockAsync(ct);
-
-        if (this.indexCache.TryGetValue(indexFileRelativePath, out var cachedEntry))
+        ct.ThrowIfCancellationRequested();
+        // Another reader may have refreshed the snapshot while we were waiting.
+        if (this.indexCache is { } current && current != previous)
         {
-            return cachedEntry;
+            return current;
         }
 
-        var dict = await IndexReader.ReadIndexAsync(
-            this.fileSystem.Combine(this.packedBasePath, indexFileRelativePath),
-            this.fileSystem,
-            this.pool,
-            ct);
-        cachedEntry = new(
-            this.fileSystem.Combine(
-                this.fileSystem.GetDirectoryPath(indexFileRelativePath),
-                Path.GetFileNameWithoutExtension(indexFileRelativePath)),
-            dict);
-
-        this.indexCache[indexFileRelativePath] = cachedEntry;
-
-        return cachedEntry;
+        // Git can use any matching pack/index basename, not only the default pack-* prefix.
+        var files = await this.fileSystem.GetFilesAsync(this.packedBasePath, "*.idx", ct);
+        var entries = new IndexEntry[files.Length];
+        for (var i = 0; i < files.Length; i++)
+        {
+            var file = files[i];
+            var pack = file.Substring(0, file.Length - 4) + ".pack";
+            var cached = previous == null ? null : Array.Find(previous, e => e.PackPath == pack);
+            entries[i] = cached ?? new IndexEntry(pack,
+                await IndexReader.ReadIndexAsync(file, this.fileSystem, this.pool, ct));
+        }
+        // Only publish a complete snapshot. A failed or canceled load can be retried.
+        ct.ThrowIfCancellationRequested();
+        return this.indexCache = entries;
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -618,40 +618,51 @@ internal sealed class ObjectAccessor : IDisposable
         Hash hash, bool disableCaching, CancellationToken ct)
 #endif
     {
-        // Git can use any matching pack/index basename, not only the default pack-* prefix.
-        var files = await this.fileSystem.GetFilesAsync(this.packedBasePath, "*.idx", ct);
-        var entries = await this.concurrentScope.WhenAll(ct,
-            files.Select(indexFilePath =>
-                this.GetOrCacheIndexEntryAsync(indexFilePath.Substring(this.packedBasePath.Length + 1), ct)));
-
-        if (entries.Select(indexEntry =>
-            indexEntry.ObjectEntries.TryGetValue(hash, out var objectEntry) ?
-            new { indexEntry.BaseFileName, ObjectEntry = objectEntry } : null).
-            FirstOrDefault(entry => entry != null) is not { } entry)
+        var entries = this.indexCache;
+        for (var attempt = 0; ; attempt++)
         {
-            return null;
+            ct.ThrowIfCancellationRequested();
+            var reload = entries == null || attempt != 0;
+            try
+            {
+                if (reload)
+                {
+                    entries = await this.LoadIndexesAsync(entries, ct);
+                }
+                string? missing = null;
+                foreach (var entry in entries!)
+                {
+                    if (!entry.ObjectEntries.TryGetValue(hash, out var obj))
+                    {
+                        continue;
+                    }
+                    if (obj.Offset > long.MaxValue)
+                    {
+                        throw new InvalidDataException(
+                            $"Could not parse the object. Hash={hash}, File={entry.PackPath}, Step=1");
+                    }
+                    if (!await this.fileSystem.IsFileExistsAsync(entry.PackPath, ct))
+                    {
+                        missing = entry.PackPath;
+                        continue;
+                    }
+                    return await this.OpenFromPackedFileAsync(
+                        entry.PackPath, obj.Offset, disableCaching, ct);
+                }
+                if (missing == null && reload)
+                {
+                    return null;
+                }
+                if (attempt != 0)
+                {
+                    throw new InvalidDataException($"Missing pack: {missing} ({hash})");
+                }
+            }
+            catch (FileNotFoundException) when (attempt == 0)
+            {
+                // Repack may remove an index or pack between discovery and opening.
+            }
         }
-
-        var packedFilePath = this.fileSystem.Combine(
-            this.packedBasePath,
-            entry.BaseFileName + ".pack");
-
-        void Throw(int step) =>
-            throw new InvalidDataException(
-                $"Could not parse the object. Hash={hash}, File={packedFilePath}, Step={step}");
-
-        if (entry.ObjectEntry.Offset > long.MaxValue)
-        {
-            Throw(1);
-        }
-
-        if (!await this.fileSystem.IsFileExistsAsync(packedFilePath, ct))
-        {
-            Throw(2);
-        }
-
-        return await this.OpenFromPackedFileAsync(
-            packedFilePath, entry.ObjectEntry.Offset, disableCaching, ct);
     }
 
     //////////////////////////////////////////////////////////////////////////
