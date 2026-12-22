@@ -33,7 +33,7 @@ internal static class TagBenchmark
         var scope = degree == 0 ? LooseConcurrentScope.Default : new LooseConcurrentScope(degree);
         var standard = new StandardFileSystem(65536);
         var probe = new TagFileSystem();
-        Console.WriteLine("sample,ms,allocated_bytes,count,idx_lists,idx_opens,pack_opens,loose_opens,bytes_read,live_streams,heap_bytes,handles");
+        Console.WriteLine("sample,ms,allocated_bytes,count,idx_lists,idx_opens,pack_opens,loose_opens,bytes_read,live_streams,heap_bytes,handles,delta_reads,delta_headers,open_heap_bytes");
 
         // Probe once, outside all timed runs. Counts are per repository, including setup.
         for (var i = -warmups - 1; i < samples; i++)
@@ -42,6 +42,7 @@ internal static class TagBenchmark
             IFileSystem fs = trace ? probe : standard;
             int result;
             long elapsed, allocated;
+            long openHeap = 0;
             var size = GC.GetTotalAllocatedBytes(true);
             var start = Stopwatch.GetTimestamp();
             if (mode is "refs" or "lookup" or "resolve" or "related")
@@ -70,57 +71,73 @@ internal static class TagBenchmark
             }
             else
             {
-                using var repository = await Repository.Factory.OpenStructureAsync(path, fs, scope);
-                switch (mode)
+                long disposeStart;
+                using (var repository = await Repository.Factory.OpenStructureAsync(path, fs, scope))
                 {
-                    case "open":
-                        result = repository.Tags.Count;
-                        break;
-                    case "one":
-                    case "first":
-                    case "repeat":
-                        var tag = name == null ? repository.Tags.Values.First(t => t.HasAnnotation) : repository.Tags[name];
-                        if (mode == "repeat")
-                            await tag.GetAnnotationAsync();
-                        if (mode != "one")
-                        {
+                    switch (mode)
+                    {
+                        case "lifetime":
+                        case "open":
+                            result = repository.Tags.Count;
+                            break;
+                        case "one":
+                        case "first":
+                        case "repeat":
+                            var tag = name == null ? repository.Tags.Values.First(t => t.HasAnnotation) : repository.Tags[name];
+                            if (mode == "repeat")
+                                await tag.GetAnnotationAsync();
+                            if (mode != "one")
+                            {
+                                size = GC.GetTotalAllocatedBytes(true);
+                                start = Stopwatch.GetTimestamp();
+                            }
+                            result = (await tag.GetAnnotationAsync()).Message?.Length ?? 0;
+                            break;
+                        case "all":
+                            var annotations = await scope.WhenAll(default,
+                                repository.Tags.Values.Where(t => t.HasAnnotation).Select(t => t.GetAnnotationAsync()));
+                            result = annotations.Sum(a => a.Message?.Length ?? 0);
+                            break;
+                        case "inverse":
+                        case "again":
+                        case "history":
+                            // Commit.Tags caches its own answer. Use a different commit on each access.
+                            var commits = new List<Commit>();
+                            for (Commit? c = await repository.Head!.GetHeadCommitAsync(); c != null;
+                                c = await c.GetPrimaryParentCommitAsync())
+                            {
+                                commits.Add(c);
+                                if (mode != "history")
+                                    break;
+                            }
+                            if (mode == "again")
+                                _ = (await repository.Head!.GetHeadCommitAsync()).Tags.Count;
                             size = GC.GetTotalAllocatedBytes(true);
                             start = Stopwatch.GetTimestamp();
-                        }
-                        result = (await tag.GetAnnotationAsync()).Message?.Length ?? 0;
-                        break;
-                    case "all":
-                        var annotations = await scope.WhenAll(default,
-                            repository.Tags.Values.Where(t => t.HasAnnotation).Select(t => t.GetAnnotationAsync()));
-                        result = annotations.Sum(a => a.Message?.Length ?? 0);
-                        break;
-                    case "inverse":
-                    case "history":
-                        // Commit.Tags caches its own answer. Use a different commit on each access.
-                        var commits = new List<Commit>();
-                        for (Commit? c = await repository.Head!.GetHeadCommitAsync(); c != null;
-                            c = await c.GetPrimaryParentCommitAsync())
-                        {
-                            commits.Add(c);
-                            if (mode == "inverse")
-                                break;
-                        }
-                        size = GC.GetTotalAllocatedBytes(true);
-                        start = Stopwatch.GetTimestamp();
-                        result = commits.Sum(c => c.Tags.Count);
-                        break;
-                    default:
-                        throw new ArgumentException("Use refs, lookup, resolve, related, open, one, first, repeat, all, inverse or history.");
+                            result = commits.Sum(c => c.Tags.Count);
+                            break;
+                        default:
+                            throw new ArgumentException("Use refs, lookup, resolve, related, open, one, first, repeat, all, inverse, again, history or lifetime.");
+                    }
+                    elapsed = Stopwatch.GetTimestamp() - start;
+                    allocated = GC.GetTotalAllocatedBytes(true) - size;
+                    if (trace || i == samples - 1 || mode == "lifetime")
+                    {
+                        openHeap = GC.GetTotalMemory(true);
+                        GC.KeepAlive(repository);
+                    }
+                    disposeStart = Stopwatch.GetTimestamp();
                 }
-                elapsed = Stopwatch.GetTimestamp() - start;
-                allocated = GC.GetTotalAllocatedBytes(true) - size;
+                if (mode == "lifetime")
+                    elapsed += Stopwatch.GetTimestamp() - disposeStart;
             }
             if (i >= 0 || trace)
             {
-                var heap = trace || i == samples - 1 ? GC.GetTotalMemory(true) : 0;
+                var heap = trace || i == samples - 1 || mode == "lifetime" ? GC.GetTotalMemory(true) : 0;
                 var handles = OperatingSystem.IsLinux() ? Directory.GetFiles("/proc/self/fd").Length : 0;
                 Console.WriteLine($"{i},{Stopwatch.GetElapsedTime(0, elapsed).TotalMilliseconds:F6},{allocated},{result}," +
-                    $"{probe.IndexLists},{probe.IndexOpens},{probe.PackOpens},{probe.LooseOpens},{probe.Bytes},{probe.Live},{heap},{handles}");
+                    $"{probe.IndexLists},{probe.IndexOpens},{probe.PackOpens},{probe.LooseOpens},{probe.Bytes},{probe.Live},{heap},{handles}," +
+                    $"{probe.DeltaReads},{probe.DeltaHeaders},{openHeap}");
             }
         }
     }

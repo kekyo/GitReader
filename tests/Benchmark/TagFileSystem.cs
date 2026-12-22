@@ -15,6 +15,7 @@ internal sealed class TagFileSystem : IFileSystem
 {
     private readonly StandardFileSystem inner = new(65536);
     internal int IndexLists, IndexOpens, PackOpens, LooseOpens, Live;
+    internal int DeltaReads, DeltaHeaders;
     internal long Bytes;
 
     public async Task<Stream> OpenAsync(string path, bool isSeekable, CancellationToken ct)
@@ -30,18 +31,24 @@ internal sealed class TagFileSystem : IFileSystem
         else
             Interlocked.Increment(ref LooseOpens);
         Interlocked.Increment(ref Live);
-        return new CountedStream(stream, this);
+        return new CountedStream(stream, this, path.EndsWith(".pack", StringComparison.Ordinal));
     }
 
-    private sealed class CountedStream(Stream stream, TagFileSystem owner) : Stream
+    private sealed class CountedStream(Stream stream, TagFileSystem owner, bool pack) : Stream
     {
         private int closed;
+        private bool atObject;
         public override bool CanRead => stream.CanRead;
         public override bool CanSeek => stream.CanSeek;
         public override bool CanWrite => false;
         public override long Length => stream.Length;
         public override long Position { get => stream.Position; set => stream.Position = value; }
-        public override long Seek(long offset, SeekOrigin origin) => stream.Seek(offset, origin);
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            var position = stream.Seek(offset, origin);
+            atObject = pack && origin == SeekOrigin.Begin && position >= 12;
+            return position;
+        }
         public override void Flush() => stream.Flush();
         public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
         public override void SetLength(long value) => throw new NotSupportedException();
@@ -56,6 +63,16 @@ internal sealed class TagFileSystem : IFileSystem
         public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
         {
             var n = await stream.ReadAsync(buffer, offset, count, ct);
+            // The first read after an object seek is either a 32-byte type
+            // probe or the initial buffer of a full object read.
+            if (atObject && n != 0 && ((buffer[offset] >> 4) & 7) is 6 or 7)
+            {
+                if (count <= 32)
+                    Interlocked.Increment(ref owner.DeltaHeaders);
+                else
+                    Interlocked.Increment(ref owner.DeltaReads);
+            }
+            atObject = false;
             Interlocked.Add(ref owner.Bytes, n);
             return n;
         }
