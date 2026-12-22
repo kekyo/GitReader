@@ -33,7 +33,8 @@ public readonly struct PrimitiveTagReference :
     public readonly Hash ObjectOrCommitHash;
     
     /// <summary>
-    /// The commit hash if this is an annotated tag, or null for lightweight tags.
+    /// The peeled object ID when recorded by the reference store, or null otherwise.
+    /// The target can also be a tree or blob. Use GetTagAsync to obtain its type.
     /// </summary>
     public readonly Hash? CommitHash;
 
@@ -43,7 +44,7 @@ public readonly struct PrimitiveTagReference :
     /// <param name="name">The name of the tag reference.</param>
     /// <param name="relativePath">The relative path of the tag reference.</param>
     /// <param name="objectOrCommitHash">The hash of the object or commit that this tag points to.</param>
-    /// <param name="commitHash">The commit hash if this is an annotated tag, or null for lightweight tags.</param>
+    /// <param name="commitHash">The peeled object ID, if available.</param>
     public PrimitiveTagReference(
         string name,
         string relativePath,
