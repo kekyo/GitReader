@@ -161,7 +161,7 @@ internal static class StructuredRepositoryFacade
         try
         {
             // Must set remote urls first
-            repository.remoteUrls = await RepositoryAccessor.ReadRemoteReferencesAsync(repository, ct);
+            await RepositoryConfig.ReadAsync(repository, ct);
 
             // Read FETCH_HEAD and packed-refs.
             var (fhc1, fhc2) = await repository.concurrentScope.Join(

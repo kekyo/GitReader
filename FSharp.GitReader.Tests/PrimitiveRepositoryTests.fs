@@ -21,6 +21,22 @@ open System.Threading.Tasks
 type public PrimitiveRepositoryTests() =
 
     [<Test>]
+    member _.RejectSha256BeforeReadingReferences() = task {
+        let path = RepositoryTestsSetUp.getBasePath("sha256")
+        let git = Directory.CreateDirectory(Path.Combine(path, ".git"))
+        File.WriteAllText(Path.Combine(git.FullName, "config"), "[core]\nrepositoryformatversion = 1\n[extensions]\nobjectformat = sha256\n")
+        let! result = Repository.Factory.openPrimitive(path) |> Async.Catch
+        match result with
+        | Choice2Of2 error ->
+            let cause = error.GetBaseException()
+            Assert.That(cause, Is.TypeOf<NotSupportedException>())
+            Assert.That(cause.Message, Does.Contain("sha256"))
+        | Choice1Of2 repository ->
+            repository.Dispose()
+            Assert.Fail("Opened a SHA-256 repository.")
+    }
+
+    [<Test>]
     member _.GetCommitDirectly() = task {
         use! repository = Repository.Factory.openPrimitive(
             RepositoryTestsSetUp.getBasePath("test1"))
