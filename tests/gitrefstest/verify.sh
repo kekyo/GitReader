@@ -72,6 +72,44 @@ checkpoint() {
     check_reader "$repo" "" net10.0
 }
 
+check_details() {
+    local name id type subject target path
+    {
+        git for-each-ref --format='%(refname:strip=2) %(objectname) %(objecttype) %(subject)' refs/tags |
+            while read -r name id type subject; do
+                target=$(git rev-parse "refs/tags/$name^{}")
+                if [[ "$type" != tag ]]; then subject=; fi
+                echo "tag $name $id $(git cat-file -t "$target") $target $subject"
+            done
+        git worktree list --porcelain | awk '
+            /^worktree / { path=substr($0, 10); branch=""; status="Normal" }
+            /^HEAD /     { head=$2 }
+            /^branch /   { branch=substr($2, 12) }
+            /^detached/  { status="Detached" }
+            /^locked/    { status="Locked" }
+            /^$/         { print "worktree", path, head, status, branch }
+        ' | LC_ALL=C sort
+    } > "$scratch/expected"
+    for path in "$@"; do
+        dotnet "$driver/net10.0/gitrefstest.dll" "$path" --details > "$scratch/actual"
+        diff -u "$scratch/expected" "$scratch/actual"
+    done
+}
+
+exercise_worktrees() {
+    git tag -a tree -m tree 'HEAD^{tree}'
+    git tag -a blob -m blob HEAD:file
+    git tag lightweight-blob HEAD:file
+    git -c advice.nestedTag=false tag -a outer -m outer release
+    git worktree add -qd "$repo-detached" first
+    git worktree lock "$repo-linked"
+    check_details "$repo" "$repo-linked" "$repo-detached"
+    git pack-refs --all
+    git worktree remove "$repo-detached"
+    git worktree unlock "$repo-linked"
+    check_details "$repo" "$repo-linked"
+}
+
 exercise_updates() {
     git config reftable.blockSize 4096
     git branch changing first
@@ -180,6 +218,7 @@ for hash in sha1 sha256; do
             check_reader "$repo"
             check_reader "$repo-linked"
             exercise_updates
+            exercise_worktrees
             if [[ "$storage" == reftable ]]; then
                 truncate -s 12 ".git/reftable/$(head -n 1 .git/reftable/tables.list)"
                 check_reader "$repo" "InvalidDataException"

@@ -23,9 +23,9 @@ internal static class Program
 {
     public static int Main(string[] args)
     {
-        if (args.Length != 1)
+        if (args.Length != 1 && (args.Length != 2 || args[1] != "--details"))
         {
-            Console.Error.WriteLine("Usage: gitrefstest <working-directory>");
+            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details]");
             return 1;
         }
 
@@ -34,7 +34,7 @@ internal static class Program
             // Waiting on an incomplete .NET 3.5 TPL task can invoke a
             // Windows-only thread primitive under Mono.
             using var done = new ManualResetEvent(false);
-            var read = ReadAsync(args[0]);
+            var read = args.Length == 2 ? ReadDetailsAsync(args[0]) : ReadAsync(args[0]);
             read.ContinueWith(_ => done.Set());
             done.WaitOne();
             read.GetAwaiter().GetResult();
@@ -49,6 +49,31 @@ internal static class Program
 
     private static string FormatLog(Hash hash, Signature committer, string message) =>
         $"{hash} {committer.RawFormat} {message}";
+
+    private static async Task ReadDetailsAsync(string path)
+    {
+        using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        foreach (var reference in (await repository.GetTagReferencesAsync()).OrderBy(t => t.Name, StringComparer.Ordinal))
+        {
+            var individual = await repository.GetTagReferenceAsync(reference.Name);
+            var listed = await repository.GetTagAsync(reference);
+            var direct = await repository.GetTagAsync(individual);
+            var tag = structured.Tags[reference.Name];
+            var message = tag.HasAnnotation ? (await tag.GetAnnotationAsync()).Message : null;
+            if (!individual.Equals(reference) || !listed.Equals(direct) ||
+                listed.Type != tag.Type || !listed.Hash.Equals(tag.ObjectHash) || listed.Message != message)
+            {
+                throw new InvalidDataException($"Tag lookups differ for {reference.Name}.");
+            }
+            Console.WriteLine($"tag {tag.Name} {tag.TagHash ?? tag.ObjectHash} " +
+                $"{tag.Type.ToString().ToLowerInvariant()} {tag.ObjectHash} {message?.TrimEnd()}");
+        }
+        foreach (var tree in (await structured.GetWorktreesAsync()).OrderBy(t => t.Path, StringComparer.Ordinal))
+        {
+            Console.WriteLine($"worktree {tree.Path} {tree.Head} {tree.Status} {tree.Branch}");
+        }
+    }
 
     private static async Task ReadAsync(string path)
     {

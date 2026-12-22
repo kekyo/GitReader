@@ -107,11 +107,12 @@ internal static class StructuredRepositoryFacade
                 var primitiveTag = await PrimitiveRepositoryFacade.GetTagAsync(repository, tagReference, ct);
                 
                 // TagHash is the hash of the tag object itself (for annotated tags), or null for lightweight tags
-                var tagHash = tagReference.CommitHash is not null ? tagReference.ObjectOrCommitHash : (Hash?)null;
+                var tagHash = primitiveTag.Hash.Equals(tagReference.ObjectOrCommitHash) ?
+                    (Hash?)null : tagReference.ObjectOrCommitHash;
                 
                 return new Tag(rwr, tagHash,
                     primitiveTag.Type, primitiveTag.Hash, primitiveTag.Name,
-                    primitiveTag.Tagger is { } tagger ? new Annotation(tagger, primitiveTag.Message) : null);
+                    primitiveTag.Message != null ? new Annotation(primitiveTag.Tagger, primitiveTag.Message) : null);
             }));
 
         return tags.
@@ -245,7 +246,7 @@ internal static class StructuredRepositoryFacade
                 var (repository, _) = GetRelatedRepository(tag);
 
                 var t = await RepositoryAccessor.ReadTagAsync(
-                    repository, tagHash, ct);
+                    repository, tagHash, tag.Name, ct);
 
                 annotation = new(t!.Value.Tagger, t!.Value.Message);
                 Interlocked.CompareExchange(ref tag.annotation, annotation, null);

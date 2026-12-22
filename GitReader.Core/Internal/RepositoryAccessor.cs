@@ -386,11 +386,13 @@ internal static class RepositoryAccessor
     public static async ValueTask<PrimitiveTag?> ReadTagAsync(
         Repository repository,
         Hash hash,
+        string name,
         CancellationToken ct)
 #else
     public static async Task<PrimitiveTag?> ReadTagAsync(
         Repository repository,
         Hash hash,
+        string name,
         CancellationToken ct)
 #endif
     {
@@ -398,16 +400,17 @@ internal static class RepositoryAccessor
         var objectType = default(ObjectTypes?);
         var tagName = default(string);
         var tagger = default(Signature?);
+        var directType = default(ObjectTypes?);
 
         if (await ParseObjectBodyAsync(
             repository,
             hash,
-            type => type switch
+            type =>
             {
-                ObjectTypes.Commit => false,
-                ObjectTypes.Tag => true,
-                _ => throw new InvalidDataException(
-                    $"It isn't tag object: {hash}")
+                // A lightweight tag can point directly to a commit, tree or
+                // blob. Its type is in the object header, not the ref table.
+                directType = type;
+                return type == ObjectTypes.Tag;
             },
             (key, operand) =>
             {
@@ -431,7 +434,7 @@ internal static class RepositoryAccessor
             },
             ct) is not { } message)
         {
-            return null;
+            return directType is { } type ? new PrimitiveTag(hash, type, name, null, null) : null;
         }
 
         if (obj is { } o && objectType is { } ot && tagName is { } tn)
