@@ -64,6 +64,26 @@ public sealed class HistoricalCommitTests
         Assert.That(commit.TreeRoot.ToString(), Is.EqualTo(tree));
     }
 
+    /// <summary>Two commits can share a tree while each root retains its originating commit.</summary>
+    [Test]
+    public async Task SharedTreeRoot()
+    {
+        var first = await WriteCommitAsync(false);
+        var second = Hash.Parse(await GitAsync(
+            $"-c user.name=Test -c user.email=test@example.org commit-tree {tree} -p {first} -m second"));
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var firstCommit = await repository.GetCommitAsync(first);
+        var secondCommit = await repository.GetCommitAsync(second);
+        var firstRoot = await firstCommit!.GetTreeRootAsync();
+        var secondRoot = await secondCommit!.GetTreeRootAsync();
+
+        Assert.That(firstRoot.Hash, Is.EqualTo(Hash.Parse(tree)));
+        Assert.That(secondRoot.Hash, Is.EqualTo(firstRoot.Hash));
+        Assert.That(firstRoot.CommitHash, Is.EqualTo(first));
+        Assert.That(secondRoot.CommitHash, Is.EqualTo(second));
+        Assert.That(secondRoot, Is.Not.EqualTo(firstRoot));
+    }
+
     /// <summary>A link is a blob containing the target path, even if the target is absent.</summary>
     [Test]
     public async Task SymbolicLink()

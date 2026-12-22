@@ -27,6 +27,7 @@ for storage in files reftable; do
     while read -r id; do
         blobs="$base.$id.blobs"
         dotnet "$here/gitexporttest/bin/Release/net10.0/gitexporttest.dll" --manifest "$PWD" "$id" "$blobs" > "$base.$id.tree"
+        printf '%s %s' "$(git rev-parse "$id^{tree}")" "$id" | cmp - "$blobs.root"
         cmp "$out/$id.tree" "$base.$id.tree"
         while IFS= read -r -d '' pair; do
             hash=${pair%%$'\t'*}

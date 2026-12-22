@@ -209,6 +209,7 @@ fi
     git ls-tree -rtz HEAD > "$scratch/expected"
     dotnet "$scripts/gitexporttest/bin/Release/net10.0/gitexporttest.dll" \
         --manifest "$repo" "$(git rev-parse HEAD)" "$scratch/blobs" > "$scratch/actual"
+    printf '%s %s' "$(git rev-parse 'HEAD^{tree}')" "$(git rev-parse HEAD)" | cmp - "$scratch/blobs.root"
     cmp "$scratch/expected" "$scratch/actual"
     git cat-file blob "$link" | cmp - "$scratch/blobs/$link"
     git cat-file blob "$batch" | cmp - "$scratch/blobs/$batch"

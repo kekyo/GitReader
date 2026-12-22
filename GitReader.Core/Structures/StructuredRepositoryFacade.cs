@@ -392,7 +392,7 @@ internal static class StructuredRepositoryFacade
             Where(entry => entry != null).
             ToArray();
 
-        var treeRoot = new TreeRoot(commit.Hash);
+        var treeRoot = new TreeRoot(rootTree.Hash, commit.Hash);
         var children = await GetChildrenAsync(rootTree.Children, treeRoot);
         treeRoot.SetChildren(children);
 

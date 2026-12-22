@@ -22,7 +22,10 @@ internal static class Manifest
         var commit = await structured.GetCommitAsync(id);
         var raw = (await primitive.GetCommitAsync(id))!.Value;
         var root = await commit!.GetTreeRootAsync();
+        if (!root.Hash.Equals(raw.TreeRoot) || !root.CommitHash.Equals(raw.Hash))
+            throw new InvalidDataException($"Root {root.Hash} from {root.CommitHash}, expected {raw.TreeRoot} from {raw.Hash}");
         Directory.CreateDirectory(samples);
+        File.WriteAllText(samples + ".root", $"{root.Hash} {root.CommitHash}");
         using var selected = File.CreateText(samples + ".paths");
         var files = 0;
         var links = 0;
@@ -82,7 +85,7 @@ internal static class Manifest
             }
         }
 
-        await VisitAsync(raw.TreeRoot, root.Children, "");
+        await VisitAsync(root.Hash, root.Children, "");
     }
 }
 #endif
