@@ -830,6 +830,15 @@ Apache-v2
 
 ## History
 
+* 1.20.0
+  * `TreeRoot.Hash` and the implicit conversion from `TreeRoot` to `Hash` now return the root tree ID (breaking change). Use `TreeRoot.CommitHash` to get the commit ID.
+  * GitReader now reads empty `reftable` files and large single-level indexes and detects more forms of corruption.
+  * Fixed tag resolution for trees, blobs and nested tags. Nested tags now resolve to the final target and retain the outer tag's annotation.
+  * Repositories with many tags now open faster, and repeated `Commit.Tags` lookups take less time.
+    GitReader loads annotations on demand, so keep the repository open until the first call to `tag.GetAnnotationAsync()` completes.
+  * Symbolic links now appear as `TreeBlobEntry` objects. Read the blob to get the link target path.
+  * Invalid UTF-8 in author names or commit messages no longer interrupts history traversal. Fixed parsing of negative UTC offsets such as `-0930` in Git signatures.
+  * Fixed a potential deadlock during concurrent reads. GitReader now retries object lookups when Git replaces pack files.
 * 1.19.0
   * Added support for SHA-1 reftable repositories and fixed how GitReader reads HEAD, reflogs and working directory status for linked worktrees.
   * Distinguished unsupported repository formats from corrupt data with separate exceptions. Both `Hash(byte[])` and the implicit conversion now require exactly 20 bytes.
