@@ -150,7 +150,8 @@ internal sealed class ReftableBlock
         {
             ct.ThrowIfCancellationRequested();
             var type = ReadKey();
-            if (keyLength <= 9 || key[keyLength - 9] != 0 || type > 1)
+            if (keyLength <= 9 || key[keyLength - 9] != 0 || type > 1 ||
+                Array.IndexOf(key, (byte)0, 0, keyLength - 9) >= 0)
             {
                 throw new InvalidDataException("Invalid reftable log key.");
             }

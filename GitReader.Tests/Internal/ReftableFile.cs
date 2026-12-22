@@ -116,6 +116,15 @@ internal sealed class ReftableFile
         return (ulong)position;
     }
 
+    internal void Pad()
+    {
+        var remainder = (HeaderSize + blocks.Count) % BlockSize;
+        if (remainder != 0)
+        {
+            blocks.AddRange(new byte[BlockSize - remainder]);
+        }
+    }
+
     internal byte[] Build()
     {
         byte[] header = [.. Encoding.ASCII.GetBytes("REFT"), (byte)Version,

@@ -205,6 +205,10 @@ internal static class ReftableReader
         var objectIndex = Position(2);
         var logs = Position(3);
         var logIndex = Position(4);
+        if (objects != 0 && (footer[headerSize + 15] & 31) < 2)
+        {
+            throw new InvalidDataException("Invalid reftable object ID length.");
+        }
         // Empty tables have a header and footer but no first block.
         if (end == headerSize)
         {
@@ -212,7 +216,11 @@ internal static class ReftableReader
         }
         using var blockHeader = pool.Take(4);
         var position = 0L;
+        var inObjects = false;
         var inLogs = false;
+        var inIndex = false;
+        var foundRefIndex = false;
+        var foundObjectIndex = false;
         var foundLogIndex = false;
         while (position < end)
         {
@@ -227,41 +235,61 @@ internal static class ReftableReader
             var length = ReftableBlock.UInt24(blockHeader, 1);
             if (type == 'g')
             {
-                if ((!inLogs && position != logs) || foundLogIndex)
+                if (inLogs ? inIndex : position != logs)
                 {
                     throw new InvalidDataException("Invalid reftable log position.");
                 }
                 inLogs = true;
+                inIndex = false;
                 var limit = logIndex == 0 ? end : logIndex;
                 position += prefix + 4 + await ReadLogAsync(
                     stream, pool, stack, prefix + 4, length, limit, ct);
                 continue;
             }
-            if (inLogs)
-            {
-                // The footer points to the highest index level. Unlike the
-                // compressed logs, each index block can be padded.
-                if (type != 'i' || logIndex == 0)
-                {
-                    throw new InvalidDataException("Invalid reftable log index.");
-                }
-                foundLogIndex |= position == logIndex;
-            }
-
+            // A single-level index may exceed the file's block size.
             if (length < prefix + 6 || length > end - position ||
-                (blockSize != 0 && length > blockSize) ||
+                (type != 'i' && blockSize != 0 && length > blockSize) ||
                 (type != 'r' && type != 'i' && type != 'o') ||
                 (position == 0 && type != 'r') ||
-                (position == refIndex && refIndex != 0 && type != 'i') ||
-                (position == objects && objects != 0 && type != 'o') ||
-                (position == objectIndex && objectIndex != 0 && type != 'i') ||
+                (inLogs && type != 'i') ||
                 (!inLogs && logs != 0 && position + length > logs))
             {
                 throw new InvalidDataException("Invalid reftable block.");
             }
 
-            if (type == 'r')
+            if (type == 'i')
             {
+                // The footer points to the highest index level. Unlike the
+                // compressed logs, each index block can be padded. Match
+                // offsets only at block boundaries in the correct section.
+                var index = inLogs ? logIndex : inObjects ? objectIndex : refIndex;
+                if (index == 0)
+                {
+                    throw new InvalidDataException("Unexpected reftable index.");
+                }
+                inIndex = true;
+                if (position == index)
+                {
+                    if (inLogs) foundLogIndex = true;
+                    else if (inObjects) foundObjectIndex = true;
+                    else foundRefIndex = true;
+                }
+            }
+            else if (type == 'o')
+            {
+                if (inObjects ? inIndex : position != objects)
+                {
+                    throw new InvalidDataException("Invalid reftable object position.");
+                }
+                inObjects = true;
+                inIndex = false;
+            }
+            else
+            {
+                if (inObjects || inIndex)
+                {
+                    throw new InvalidDataException("Unexpected reftable reference block.");
+                }
                 using var buffer = pool.Take(length);
                 var start = prefix + 4;
                 await ReadFullyAsync(stream, buffer, start, length - start, ct);
@@ -285,9 +313,11 @@ internal static class ReftableReader
             }
             position = next;
         }
-        if ((logs != 0 && !inLogs) || (logIndex != 0 && !foundLogIndex))
+        if ((refIndex != 0 && !foundRefIndex) || (objects != 0 && !inObjects) ||
+            (objectIndex != 0 && !foundObjectIndex) || (logs != 0 && !inLogs) ||
+            (logIndex != 0 && !foundLogIndex))
         {
-            throw new InvalidDataException("Missing reftable log section.");
+            throw new InvalidDataException("Missing reftable section.");
         }
     }
 }
