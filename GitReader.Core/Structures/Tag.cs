@@ -20,6 +20,7 @@ public sealed class Tag :
     IEquatable<Tag>, IInternalCommitReference
 {
     private readonly WeakReference rwr;
+    internal readonly Tag? annotationSource;
     internal volatile Annotation? annotation;
     internal AsyncLock? annotationLock;
 
@@ -53,11 +54,13 @@ public sealed class Tag :
     /// <param name="type">The type of the object that this tag points to.</param>
     /// <param name="objectHash">The hash of the object that this tag points to.</param>
     /// <param name="name">The name of the tag.</param>
+    /// <param name="annotationSource">The first reference to the same tag object, if any.</param>
     internal Tag(
         WeakReference rwr, Hash? tagHash, ObjectTypes type,
-        Hash objectHash, string name)
+        Hash objectHash, string name, Tag? annotationSource = null)
     {
         this.rwr = rwr;
+        this.annotationSource = annotationSource;
         this.TagHash = tagHash;
         this.Type = type;
         this.ObjectHash = objectHash;

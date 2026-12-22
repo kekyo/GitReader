@@ -205,6 +205,42 @@ public sealed class TagResolutionTests
         Assert.That(error!.Message, Does.Contain(missing));
     }
 
+    /// <summary>Aliases share the annotation of the outer object, never that of a different tag.</summary>
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task AliasAnnotations(bool packed)
+    {
+        await Git("tag -a -m first one");
+        await Git("update-ref refs/tags/alias refs/tags/one");
+        await Git("-c user.name=Another tag -a -m second two");
+        await Git("tag direct");
+        if (packed)
+            await Git("pack-refs --all");
+
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var first = repository.Tags["one"];
+        var alias = repository.Tags["alias"];
+        var second = repository.Tags["two"];
+        Assert.That(repository.Tags.Count, Is.EqualTo(4));
+        Assert.That(alias.Name, Is.EqualTo("alias"));
+        Assert.That(first.TagHash, Is.EqualTo(alias.TagHash));
+        Assert.That(second.TagHash, Is.Not.EqualTo(alias.TagHash));
+        Assert.That(repository.Tags["direct"].HasAnnotation, Is.False);
+        Assert.That(repository.Tags.Values.All(t => t.ObjectHash.Equals(first.ObjectHash)), Is.True);
+
+        var values = await Task.WhenAll(first.GetAnnotationAsync(), alias.GetAnnotationAsync(), second.GetAnnotationAsync());
+        Assert.That(values[0].Message, Is.EqualTo("first\n"));
+        Assert.That(values[1], Is.SameAs(values[0]));
+        Assert.That(values[2].Message, Is.EqualTo("second\n"));
+        Assert.That(values[2].Tagger!.Value.Name, Is.EqualTo("Another"));
+
+        await Git("tag -d alias");
+        await Git("tag -a -m replacement alias");
+        using var reopened = await Repository.Factory.OpenStructureAsync(path);
+        Assert.That((await reopened.Tags["alias"].GetAnnotationAsync()).Message, Is.EqualTo("replacement\n"));
+        Assert.That((await alias.GetAnnotationAsync()).Message, Is.EqualTo("first\n"));
+    }
+
     /// <summary>A malformed object pointing back to itself cannot loop indefinitely.</summary>
     [Test]
     public async Task CircularTag()
