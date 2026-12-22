@@ -10,8 +10,13 @@ oid=$(git -C "$path" rev-parse --verify "${2:-HEAD}^{commit}")
 out=$(mktemp -d)
 echo "Report: $out ($oid)"
 mkdir "$out/expected" "$out/actual"
-export GIT_INDEX_FILE="$out/index"
-git -C "$path" read-tree "$oid"
-git -C "$path" checkout-index -a --prefix="$out/expected/"
-dotnet "$here/gitexporttest/bin/Release/net10.0/gitexporttest.dll" "$path" "$oid" "$out/actual"
+# checkout-index honors .gitattributes (including eol=crlf and smudge filters).
+# Override them in a private Git directory to compare the original blob bytes.
+git init -q --template= --object-format=sha1 -b main "$out"
+mkdir -p "$out/.git/info"
+git -C "$path" rev-parse --path-format=absolute --git-path objects > "$out/.git/objects/info/alternates"
+echo '* -text !eol -filter -ident -working-tree-encoding' > "$out/.git/info/attributes"
+git -C "$out" read-tree "$oid"
+git -C "$out" -c core.symlinks=false checkout-index -a --prefix="$out/expected/"
+dotnet "$here/gitexporttest/bin/Release/net10.0/gitexporttest.dll" --no-recurse-submodules "$path" "$oid" "$out/actual"
 diff -ru --no-dereference "$out/expected" "$out/actual"
