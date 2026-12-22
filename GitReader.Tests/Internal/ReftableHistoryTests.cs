@@ -47,7 +47,8 @@ public sealed class ReftableHistoryTests
         Assert.That((await primitive.GetRelatedReflogsAsync(head)).Select(l => l.Message), Is.EqualTo(messages));
         using var structured = await Repository.Factory.OpenStructureAsync(path);
         Assert.That(structured.Branches.Keys, Is.EquivalentTo(new[] { "main" }));
-        Assert.That((await structured.GetHeadReflogsAsync()).Select(l => l.Message), Is.EqualTo(messages.Reverse()));
+        Assert.That((await structured.GetHeadReflogsAsync()).Select(l => l.Message),
+            Is.EqualTo(Enumerable.Reverse(messages)));
     }
 
     /// <summary>Checks deletion, log replacement and ordering across several snapshots.</summary>
