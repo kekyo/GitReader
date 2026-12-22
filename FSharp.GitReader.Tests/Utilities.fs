@@ -66,7 +66,10 @@ module public Utilities =
     let runGitCommandAsync(workingDirectory: string, arguments: string) = async {
         let startInfo = ProcessStartInfo()
         startInfo.FileName <- "git"
-        startInfo.Arguments <- arguments
+        startInfo.Arguments <-
+            if arguments = "init" then
+                "-c init.defaultRefFormat=files -c init.defaultRefStorageFormat=files init --object-format=sha1 --initial-branch=main"
+            else arguments
         startInfo.WorkingDirectory <- workingDirectory
         startInfo.RedirectStandardOutput <- true
         startInfo.RedirectStandardError <- true

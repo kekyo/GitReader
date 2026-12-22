@@ -32,13 +32,13 @@ public unsafe struct Hash : IEquatable<Hash>
     /// <summary>
     /// Initializes a new instance of the Hash struct from a byte array.
     /// </summary>
-    /// <param name="hashCode">The byte array containing the hash value. Must be at least 20 bytes long.</param>
-    /// <exception cref="ArgumentException">Thrown when the hash array is less than 20 bytes.</exception>
+    /// <param name="hashCode">The byte array containing the hash value. Must be exactly 20 bytes long.</param>
+    /// <exception cref="ArgumentException">Thrown when the hash array is not exactly 20 bytes.</exception>
     public Hash(byte[] hashCode)
     {
-        if (hashCode.Length < 20)
+        if (hashCode.Length != Hash.Size)
         {
-            throw new ArgumentException("Invalid hash size.");
+            throw new ArgumentException("Invalid hash size.", nameof(hashCode));
         }
 
         fixed (void* pl = &this.hashCode0)
@@ -52,10 +52,10 @@ public unsafe struct Hash : IEquatable<Hash>
     /// </summary>
     /// <param name="hashCode">The byte array containing the hash value.</param>
     /// <param name="offset">The offset in the array where the hash begins.</param>
-    /// <exception cref="ArgumentException">Thrown when the remaining array length from offset is less than 20 bytes.</exception>
+    /// <exception cref="ArgumentException">Thrown when the offset is negative or fewer than 20 bytes remain.</exception>
     public Hash(byte[] hashCode, int offset)
     {
-        if ((hashCode.Length - offset) < 20)
+        if (offset < 0 || hashCode.Length - offset < Hash.Size)
         {
             throw new ArgumentException("Invalid hash size.");
         }
@@ -152,8 +152,9 @@ public unsafe struct Hash : IEquatable<Hash>
     /// <summary>
     /// Implicitly converts a byte array to a Hash.
     /// </summary>
-    /// <param name="hashCode">The byte array to convert.</param>
+    /// <param name="hashCode">The 20-byte SHA-1 value to convert.</param>
     /// <returns>A Hash instance created from the byte array.</returns>
+    /// <exception cref="ArgumentException">Thrown when the array is not exactly 20 bytes.</exception>
     public static implicit operator Hash(byte[] hashCode) =>
         new(hashCode);
     

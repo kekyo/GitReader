@@ -38,6 +38,7 @@ jobs:
           7.0.x
           8.0.x
           9.0.x
+          10.0.x
 
     - name: Setup mono
       run:
@@ -63,6 +64,9 @@ jobs:
     - name: Test
       run: dotnet test --no-restore --verbosity normal -p:Configuration=Release -p:Platform="Any CPU" -p:BuildIdentifier=${GITHUB_RUN_NUMBER} -p:CITest=True GitReader.sln
       timeout-minutes: 10
+
+    - name: Check Git repository formats on Mono and .NET
+      run: bash tests/gitrefstest/verify.sh
 
     #-----------------------------------------------------------------------
     # Deploy packages (develop)

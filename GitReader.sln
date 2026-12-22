@@ -48,6 +48,8 @@ Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "gitextracttest", "tests\git
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "gitwdstatus", "tests\gitwdstatus\gitwdstatus.csproj", "{A6EB5AB2-B237-41DB-BAAD-A232D48636C2}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "gitrefstest", "tests\gitrefstest\gitrefstest.csproj", "{B1A224DF-9865-40EB-8E40-66C5729C183D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -102,6 +104,10 @@ Global
 		{A6EB5AB2-B237-41DB-BAAD-A232D48636C2}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{A6EB5AB2-B237-41DB-BAAD-A232D48636C2}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{A6EB5AB2-B237-41DB-BAAD-A232D48636C2}.Release|Any CPU.Build.0 = Release|Any CPU
+		{B1A224DF-9865-40EB-8E40-66C5729C183D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{B1A224DF-9865-40EB-8E40-66C5729C183D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{B1A224DF-9865-40EB-8E40-66C5729C183D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{B1A224DF-9865-40EB-8E40-66C5729C183D}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -114,6 +120,7 @@ Global
 		{A33B5307-D2E7-429A-93EC-45AB96D525E7} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
 		{CC80205D-937B-43A6-AE69-FA99BE72177F} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
 		{A6EB5AB2-B237-41DB-BAAD-A232D48636C2} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
+		{B1A224DF-9865-40EB-8E40-66C5729C183D} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {AD39B2E0-9F24-4605-A51C-FF43CCA98564}

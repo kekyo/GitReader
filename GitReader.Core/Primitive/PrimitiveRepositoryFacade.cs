@@ -33,14 +33,7 @@ internal static class PrimitiveRepositoryFacade
 
         try
         {
-            // Must set remote urls first
-            repository.remoteUrls = await RepositoryAccessor.ReadRemoteReferencesAsync(repository, ct);
-            
-            // Read FETCH_HEAD and packed-refs.
-            var (fhc1, fhc2) = await repository.concurrentScope.Join(
-                RepositoryAccessor.ReadFetchHeadsAsync(repository, ct),
-                RepositoryAccessor.ReadPackedRefsAsync(repository, ct));
-            repository.referenceCache = fhc1.Combine(fhc2);
+            await RepositoryAccessor.InitializeAsync(repository, ct);
 
             return repository;
         }
@@ -57,10 +50,12 @@ internal static class PrimitiveRepositoryFacade
         IConcurrentScope concurrentScope,
         CancellationToken ct)
     {
-        var (gitPath, alternativePaths) = await RepositoryAccessor.DetectLocalRepositoryPathAsync(
+        var (gitPath, alternativePaths, workingPath) = await RepositoryAccessor.DetectLocalRepositoryPathAsync(
             path, fileSystem, ct);
-        return await InternalOpenPrimitiveAsync(
+        var repository = await InternalOpenPrimitiveAsync(
             gitPath, alternativePaths, fileSystem, concurrentScope, ct);
+        repository.workingPath = workingPath;
+        return repository;
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -73,7 +68,7 @@ internal static class PrimitiveRepositoryFacade
         var results = await RepositoryAccessor.ReadHashAsync(
             repository, relativePathOrLocation, ct);
         return results is { } r ?
-            new PrimitiveReference(r.Names.Last(), relativePathOrLocation, r.Hash) :
+            new PrimitiveReference(r.Name, relativePathOrLocation, r.Hash) :
             null;
     }
 
@@ -401,7 +396,7 @@ internal static class PrimitiveRepositoryFacade
             Join(GetStagedFilesAsync(), GetCommitHeadTreeFilesAsync());
 
         // Get working directory path
-        var workingDirectoryPath = repository.fileSystem.GetDirectoryPath(repository.GitPath);
+        var workingDirectoryPath = repository.workingPath;
 
         // Process index entries in parallel
         var results = await repository.concurrentScope.WhenAll(ct,

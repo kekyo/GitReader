@@ -62,6 +62,7 @@ if (repository.Head is { } head)
 * 完全な非同期処理と非同期インターフェイス。
 * 100%マネージドコードのみ。BCLとその準拠ライブラリ以外の外部ライブラリに依存しない。
 * .NET標準のdeflate実装を使用した、信頼性の高いzlib解凍。
+* Git 3の 'reftable' 形式のリポジトリにも対応。
 
 このライブラリは、[RelaxVersioner](https://github.com/kekyo/CenterCLR.RelaxVersioner) が依存していた
 `libgit2sharp` を置き換えるために、フルスクラッチで設計されました。
@@ -69,7 +70,7 @@ if (repository.Head is { } head)
 
 ### 対応する.NETプラットフォーム
 
-* .NET 10.0 to 5.0
+* .NET 5.0 or upper
 * .NET Core 3.1 to 2.0
 * .NET Standard 2.1 to 1.6
 * .NET Framework 4.8.1 to 3.5
@@ -79,7 +80,7 @@ if (repository.Head is { } head)
 F# 5.0以上が対象で、F#フレンドリーなシグネチャ定義が含まれています。
 (`Async`型による非同期操作、`Option`によるnull値排除など)
 
-* .NET 10.0 to 5.0
+* .NET 5.0 or upper
 * .NET Core 3.1 to 2.0
 * .NET Standard 2.1, 2.0
 * .NET Framework 4.8.1 to 4.6.1
@@ -773,10 +774,43 @@ GitReaderがワーキングディレクトリを探索するときは、Windows�
 
 ----
 
+## その他
+
+### TODO
+
+- Git 3で対応予定の以下の機能の状況:
+  - [x] 'reftable' 形式への対応
+  - [ ] SHA256コミットIDへの対応
+
+> SHA256コミットIDへの対応は、GitReader 2.0で対応予定です。その際、アセンブリレベル互換性が失われる予定です。
+> 2.0へのアップグレードの際には、ソースコードからのビルドが必要になる見込みです。
+> reftable実装はまだ日が浅いため、2.0がリリースされるまではバグフィックスが行われますが、
+> 2.0リリース後は2.0に対してのみ修正が行われるため、ご注意ください。
+
+### 読み取れるリポジトリの形式
+
+GitReader 1.19.0 は SHA-1 のリポジトリで、ブランチやタグなどの参照を `reftable` 形式でも読み取れるようになりました。
+リポジトリを開くときに設定から保存形式を判別するので、`files` と `reftable` のどちらでも従来の C# と F# の API を使えます。
+
+| オブジェクト ID | `files`（個別ファイルと `packed-refs`） | `reftable`（バイナリテーブル） |
+|---|---|---|
+| SHA-1 | 読み取り可能 | 読み取り可能 |
+| SHA-256 | `NotSupportedException` | `NotSupportedException` |
+
+SHA-256 には 2.0 で対応する予定です。未対応の形式や格納先を指定したリポジトリを開くと、`NotSupportedException` のメッセージに設定名と値が表示されます。
+形式の設定に矛盾がある場合や、reftable の破損を検出した場合は `InvalidDataException` が発生します。
+
+`Hash(byte[])` と `byte[]` から `Hash` への暗黙変換には、長さが 20 バイトの配列を渡してください。
+1.19.0 からは 20 バイトを超える場合も `ArgumentException` が発生します。
+大きなバッファから SHA-1 の 20 バイトを取り出すには、`new Hash(buffer, offset)` で開始位置を指定してください。
+
+[Git 2.50.1](https://github.com/git/git/blob/v2.50.1/refs/reftable-backend.c#L313) は参照の更新履歴（reflog）に時差を符号付きの時分（HHMM）で記録します。
+[reftable の仕様](https://git-scm.com/docs/reftable)で定める分単位の値と区別できない場合、GitReader は分として読み取るため、元の時差と異なることがあります。
+
 ## License
 
 Apache-v2
 
 ## History
 
-* [英語READMEを参照してください](https://github.com/kekyo/GitReader#history)
+* [英語READMEを参照してください](./README.md#history)
