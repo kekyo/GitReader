@@ -831,6 +831,7 @@ Apache-v2
 * 1.19.0
   * Added support for SHA-1 reftable repositories and fixed how GitReader reads HEAD, reflogs and working directory status for linked worktrees.
   * Distinguished unsupported repository formats from corrupt data with separate exceptions. Both `Hash(byte[])` and the implicit conversion now require exactly 20 bytes.
+  * Added .NET 11 assemblies.
 * 1.18.0:
   * Fixed dirty file detection when using submodules.
 * 1.17.0:
