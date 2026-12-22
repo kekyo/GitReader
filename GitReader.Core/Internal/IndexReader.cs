@@ -107,7 +107,7 @@ internal static class IndexReader
                 Array.Copy(hashTableBuffer, i, buffer, 0, buffer.Length);
 
                 // (Copied, made safer buffer pooled array)
-                sha1List[index] = new Hash(buffer);
+                sha1List[index] = new Hash(buffer, 0);
                 index++;
             }
         }
