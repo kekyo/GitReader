@@ -20,15 +20,37 @@ namespace GitReader.Internal;
 // optional lookup indexes, so only decode reference and log records.
 internal static class ReftableReader
 {
-    private static uint Crc32(byte[] buffer, int count)
+    private static readonly uint[] crcTable = CreateCrcTable();
+
+    private static uint[] CreateCrcTable()
     {
-        var crc = uint.MaxValue;
-        for (var i = 0; i < count; i++)
+        var table = new uint[256];
+        for (var i = 0; i < table.Length; i++)
         {
-            crc ^= buffer[i];
+            var crc = (uint)i;
             for (var bit = 0; bit < 8; bit++)
             {
                 crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0U : 0xedb88320U);
+            }
+            table[i] = crc;
+        }
+        return table;
+    }
+
+    internal static uint Crc32(byte[] buffer, int count)
+    {
+        if ((uint)count > (uint)buffer.Length)
+            throw new ArgumentOutOfRangeException(nameof(count));
+
+        var crc = uint.MaxValue;
+        unsafe
+        {
+            fixed (byte* start = buffer)
+            fixed (uint* table = crcTable)
+            {
+                var p = start;
+                for (var i = 0; i < count; i++)
+                    crc = (crc >> 8) ^ table[(crc ^ *p++) & 0xff];
             }
         }
         return ~crc;
@@ -65,14 +87,36 @@ internal static class ReftableReader
             base.Read(buffer, offset, Math.Min(count, 1));
     }
 
-    private static uint Adler32(byte[] buffer, int offset, int length)
+    internal static uint Adler32(byte[] buffer, int offset, int end)
     {
+        // The block length includes the header. Only [offset, end) was inflated.
+        if ((uint)offset > (uint)buffer.Length)
+            throw new ArgumentOutOfRangeException(nameof(offset));
+        if (end < offset || end > buffer.Length)
+            throw new ArgumentOutOfRangeException(nameof(end));
+
         uint a = 1;
         uint b = 0;
-        for (var index = offset; index < length; index++)
+        unsafe
         {
-            a = (a + buffer[index]) % 65521;
-            b = (b + a) % 65521;
+            fixed (byte* start = buffer)
+            {
+                var p = start + offset;
+                var remaining = end - offset;
+                while (remaining > 0)
+                {
+                    // Largest n for which 65520*(n+1) + 255*n*(n+1)/2 fits in uint.
+                    var count = Math.Min(remaining, 5552);
+                    remaining -= count;
+                    for (var i = 0; i < count; i++)
+                    {
+                        a += *p++;
+                        b += a;
+                    }
+                    a %= 65521;
+                    b %= 65521;
+                }
+            }
         }
         return (b << 16) | a;
     }
