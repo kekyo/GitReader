@@ -7,12 +7,10 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
-using GitReader.Collections;
 using GitReader.IO;
 using GitReader.Primitive;
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -27,74 +25,13 @@ internal enum ReferenceTypes
     RemoteBranches,
 }
 
-internal readonly struct TagReference
-{
-    public readonly Hash ObjectOrCommitHash;
-    public readonly Hash? CommitHash;
-
-    public TagReference(Hash objectOrCommitHash, Hash? commitHash)
-    {
-        this.ObjectOrCommitHash = objectOrCommitHash;
-        this.CommitHash = commitHash;
-    }
-}
-
-internal readonly struct ReferenceCache
-{
-    public readonly ReadOnlyDictionary<string, Hash> Branches;
-    public readonly ReadOnlyDictionary<string, Hash> RemoteBranches;
-    public readonly ReadOnlyDictionary<string, TagReference> Tags;
-
-    public ReferenceCache(
-        ReadOnlyDictionary<string, Hash> branches,
-        ReadOnlyDictionary<string, Hash> remoteBranches,
-        ReadOnlyDictionary<string, TagReference> tags)
-    {
-        this.Branches = branches;
-        this.RemoteBranches = remoteBranches;
-        this.Tags = tags;
-    }
-
-    public ReferenceCache Combine(ReferenceCache rhs)
-    {
-        var branches = this.Branches.Clone();
-        var remoteBranches = this.RemoteBranches.Clone();
-        var tags = this.Tags.Clone();
-        
-        foreach (var entry in rhs.Branches)
-        {
-            branches[entry.Key] = entry.Value;
-        }
-        foreach (var entry in rhs.RemoteBranches)
-        {
-            remoteBranches[entry.Key] = entry.Value;
-        }
-        foreach (var entry in rhs.Tags)
-        {
-            tags[entry.Key] = entry.Value;
-        }
-
-        return new(branches, remoteBranches, tags);
-    }
-}
-
-internal readonly struct HashResults
-{
-    public readonly Hash Hash;
-    public readonly string[] Names;
-
-    public HashResults(Hash hash, string[] names)
-    {
-        this.Hash = hash;
-        this.Names = names;
-    }
-}
+internal readonly record struct HashResults(Hash Hash, string Name, Hash? Peeled);
 
 internal static class RepositoryAccessor
 {
     public readonly record struct CandidateRepositoryPaths(
         string GitPath,
-        string[] AlternativePaths);
+        string[] AlternativePaths, string WorkingPath);
     
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
     public static async ValueTask<CandidateRepositoryPaths> DetectLocalRepositoryPathAsync(
@@ -115,7 +52,8 @@ internal static class RepositoryAccessor
 
             if (await fileSystem.IsFileExistsAsync(fileSystem.Combine(candidatePath, "config"), ct))
             {
-                return new(candidatePath, Utilities.Empty<string>());
+                return new(candidatePath, Utilities.Empty<string>(),
+                    currentPath == candidatePath ? fileSystem.GetDirectoryPath(candidatePath) : currentPath);
             }
 
             // Issue #11
@@ -141,7 +79,7 @@ internal static class RepositoryAccessor
 
                         if (await fileSystem.IsFileExistsAsync(fileSystem.Combine(candidatePath, "config"), ct))
                         {
-                            return new(candidatePath, Utilities.Empty<string>());
+                            return new(candidatePath, Utilities.Empty<string>(), currentPath);
                         }
 
                         // Worktree
@@ -153,7 +91,7 @@ internal static class RepositoryAccessor
 
                             var relativePath = (await tr2.ReadToEndAsync(ct)).Trim();
                             var gitPath = fileSystem.GetFullPath(fileSystem.Combine(candidatePath, relativePath));
-                            return new(gitPath, [candidatePath]);
+                            return new(gitPath, [candidatePath], currentPath);
                         }
 
                         break;
@@ -175,13 +113,11 @@ internal static class RepositoryAccessor
 
     internal readonly struct CandidateFilePath
     {
-        public readonly string GitPath;
         public readonly string BasePath;
         public readonly string Path;
         
-        public CandidateFilePath(string gitPath, string basePath, string path)
+        public CandidateFilePath(string basePath, string path)
         {
-            this.GitPath = gitPath;
             this.BasePath = basePath;
             this.Path = path;
         }
@@ -201,516 +137,99 @@ internal static class RepositoryAccessor
             var candidatePath = repository.fileSystem.Combine(gitPath, relativePathFromGitPath);
             if (await repository.fileSystem.IsFileExistsAsync(candidatePath, ct))
             {
-                return new(gitPath, repository.fileSystem.GetDirectoryPath(candidatePath), candidatePath);
+                return new(repository.fileSystem.GetDirectoryPath(candidatePath), candidatePath);
             }
         }
         return null;
     }
 
-#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
-    public static async ValueTask<CandidateFilePath[]> GetCandidateFilePathsAsync(
-#else
-    public static async Task<CandidateFilePath[]> GetCandidateFilePathsAsync(
-#endif
-        Repository repository,
-        string relativePathFromGitPath,
-        string match,
-        CancellationToken ct) =>
-        (await repository.concurrentScope.WhenAll(ct, repository.TryingPathList.
-            Select((async gitPath =>
-            {
-                var basePath = repository.fileSystem.Combine(gitPath, relativePathFromGitPath);
-                var candidatePaths = await repository.fileSystem.GetFilesAsync(basePath, match, ct);
-                return candidatePaths.
-                    Select(candidatePath => new CandidateFilePath(gitPath, basePath, candidatePath)).
-                    ToArray();
-            })))).
-        SelectMany(paths => paths).
-        ToArray();
-
-    public static string GetReferenceTypeName(ReferenceTypes type) =>
-        type switch
-        {
-            ReferenceTypes.Branches => "heads",
-            ReferenceTypes.RemoteBranches => "remotes",
-            _ => throw new ArgumentException(),
-        };
-
-    private static bool TryExtractRemoteName(string line, out string remoteName)
+    public static async Task InitializeAsync(Repository repository, CancellationToken ct)
     {
-        if (line.StartsWith("[") && line.EndsWith("]"))
-        {
-            var sectionName = line.Substring(1, line.Length - 2).Trim();
-            if (sectionName.Length >= 1)
-            {
-                if (sectionName.StartsWith("remote "))
-                {
-                    var startIndex = sectionName.IndexOf('"', 7);
-                    if (startIndex >= 0)
-                    {
-                        var endIndex = sectionName.IndexOf('"', startIndex + 1);
-                        if (endIndex >= 0)
-                        {
-                            var name = sectionName.Substring(
-                                startIndex + 1, endIndex - startIndex - 1);
-                            if (name.Length >= 1)
-                            {
-                                remoteName = name;
-                                return true;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        remoteName = null!;
-        return false;
+        // Must set remote URLs before reading FETCH_HEAD.
+        var reftable = await RepositoryConfig.ReadAsync(repository, ct);
+        repository.references = reftable ?
+            await ReftableStore.OpenAsync(repository, ct) :
+            await FileReferenceStore.OpenAsync(repository, ct);
     }
 
-    public static async Task<ReadOnlyDictionary<string, string>> ReadRemoteReferencesAsync(
-        Repository repository,
-        CancellationToken ct)
+    private static void CheckReferenceName(string name)
     {
-        if (await GetCandidateFilePathAsync(repository, "config", ct) is not { } cp)
+        if (name != "HEAD" && (!name.StartsWith("refs/", StringComparison.Ordinal) ||
+            name.Contains("..") || name.Contains("//") || name.IndexOf('\\') >= 0 ||
+            name.IndexOf(':') >= 0 || name.IndexOf('\0') >= 0))
         {
-            return new(new());
+            throw new InvalidDataException($"Invalid reference name: {name}");
         }
-
-        using var fs = await repository.fileSystem.OpenAsync(cp.Path, false, ct);
-        var tr = new AsyncTextReader(fs);
-
-        var remotes = new Dictionary<string, string>();
-        var remoteName = default(string);
-
-        while (true)
-        {
-            var line = await tr.ReadLineAsync(ct);
-            if (line == null)
-            {
-                break;
-            }
-
-            line = line.Trim();
-
-            if (TryExtractRemoteName(line, out var rn))
-            {
-                remoteName = rn;
-            }
-            else if (remoteName != null && line.StartsWith("url"))
-            {
-                if (line.Split('=').ElementAtOrDefault(1)?.Trim() is { } urlString)
-                {
-                    remotes[remoteName] = urlString;
-                    remoteName = null;
-                }
-            }
-        }
-
-        return new(remotes);
     }
-
-    public static async Task<ReferenceCache> ReadFetchHeadsAsync(
-       Repository repository,
-       CancellationToken ct)
-    {
-        Debug.Assert(repository.remoteUrls != null);
-
-        var remoteNameByUrl = repository.remoteUrls.
-            ToDictionary(entry => entry.Value, entry => entry.Key);
-
-        if (await GetCandidateFilePathAsync(repository, "FETCH_HEAD", ct) is not { } cp)
-        {
-            return new(new(new()), new(new()), new(new()));
-        }
-
-        using var fs = await repository.fileSystem.OpenAsync(cp.Path, false, ct);
-        var tr = new AsyncTextReader(fs);
-
-        var remoteBranches = new Dictionary<string, Hash>();
-        var tags = new Dictionary<string, TagReference>();
-
-        while (true)
-        {
-            var line = await tr.ReadLineAsync(ct);
-            if (line == null)
-            {
-                break;
-            }
-
-            var columns = line.Split('\t');
-            if (columns.Length < 3)
-            {
-                continue;
-            }
-
-            var hashCodeString = columns[0].Trim();
-            var descriptorString = columns[2].Trim();
-
-            if (!Hash.TryParse(hashCodeString, out var hash))
-            {
-                continue;
-            }
-
-            var column0Separator = descriptorString.IndexOfAny(new[] { ' ', '\t' });
-            if (column0Separator < 0)
-            {
-                continue;
-            }
-
-            var typeString = descriptorString.Substring(0, column0Separator);
-            if (typeString != "branch" && typeString != "tag")
-            {
-                continue;
-            }
-
-            // FETCH_HEAD file is a log file, so will be overwrite dictionary entry.
-
-            descriptorString = descriptorString.Substring(column0Separator + 1);
-            if (descriptorString.StartsWith("\'"))
-            {
-                var qi = descriptorString.IndexOf('\'', 1);
-                if (qi < 0)
-                {
-                    continue;
-                }
-
-                var name = descriptorString.Substring(1, qi - 1);
-
-                if (typeString == "branch")
-                {
-                    var urlString = descriptorString.Split(' ').Last();
-                    if (remoteNameByUrl.TryGetValue(urlString, out var remoteName))
-                    {
-                        remoteBranches[$"{remoteName}/{name}"] = hash;
-                    }
-                }
-                else
-                {
-                    tags[name] = new(hash, null);
-                }
-            }
-            else
-            {
-                if (typeString == "branch")
-                {
-                    remoteBranches[descriptorString] = hash;
-                }
-                else
-                {
-                    tags[descriptorString] = new(hash, null);
-                }
-            }
-        }
-
-        return new(new(new()), remoteBranches, tags);
-    }
-
-    public static async Task<ReferenceCache> ReadPackedRefsAsync(
-        Repository repository,
-        CancellationToken ct)
-    {
-        if (await GetCandidateFilePathAsync(repository, "packed-refs", ct) is not { } cp)
-        {
-            return new(new(new()), new(new()), new(new()));
-        }
-
-        using var fs = await repository.fileSystem.OpenAsync(cp.Path, false, ct);
-        var tr = new AsyncTextReader(fs);
-
-        var branches = new Dictionary<string, Hash>();
-        var remoteBranches = new Dictionary<string, Hash>();
-        var tags = new Dictionary<string, TagReference>();
-
-        var separators = new[] { ' ' };
-
-        string? tagName = null;
-        Hash? tagHash = null;
-
-        while (true)
-        {
-            var line = await tr.ReadLineAsync(ct);
-            if (line == null)
-            {
-                break;
-            }
-
-            var columns = line.Split(separators, StringSplitOptions.RemoveEmptyEntries);
-            if (columns.Length >= 3)
-            {
-                continue;
-            }
-
-            var hashCodeString = columns[0];
-
-            // Scheduled tag.
-            if (tagName is { } tn && tagHash is { } th)
-            {
-                tagName = null;
-                tagHash = null;
-
-                // Detected peeled-tag.
-                if (columns.Length == 1 &&
-                    hashCodeString.StartsWith("^") &&
-                    Hash.TryParse(hashCodeString.Substring(1), out var commitHash))
-                {
-                    // Provided commit hash.
-                    tags![tn] = new(th, commitHash);
-                    continue;
-                }
-                else
-                {
-                    // Unspecified tag.
-                    // This could be a tag object hash or a commit object hash.
-                    // We cannot use this hash to determine without reading the object.
-                    // See `StructuredRepositoryFacade.GetStructuredTagsAsync()`.
-                    tags![tn] = new(th, null);
-                }
-            }
-
-            if (columns.Length != 2 ||
-                !Hash.TryParse(hashCodeString, out var hash))
-            {
-                continue;
-            }
-
-            var referenceString = columns[1];
-            if (referenceString.StartsWith("refs/remotes/"))
-            {
-                var name = referenceString.Substring("refs/remotes/".Length);
-                remoteBranches[name] = hash;
-            }
-            else if (referenceString.StartsWith("refs/heads/"))
-            {
-                var name = referenceString.Substring("refs/heads/".Length);
-                branches[name] = hash;
-            }
-            else if (referenceString.StartsWith("refs/tags/"))
-            {
-                // Scheduled unspecified tag.
-                tagName = referenceString.Substring("refs/tags/".Length);
-                tagHash = hash;
-            }
-        }
-
-        // Scheduled tag.
-        if (tagName is { } tn2 && tagHash is { } th2)
-        {
-            // Unspecified tag.
-            tags![tn2] = new(th2, null);
-        }
-
-        return new(branches, remoteBranches, tags);
-    }
-
-    //////////////////////////////////////////////////////////////////////////
 
     public static async Task<HashResults?> ReadHashAsync(
-        Repository repository,
-        string relativePathOrLocation,
-        CancellationToken ct)
+        Repository repository, string name, CancellationToken ct, string? gitPath = null)
     {
-        var currentLocation = relativePathOrLocation.
-            Replace(Path.DirectorySeparatorChar, '/');
-        var names = new List<string>();
-
+        gitPath ??= repository.WorktreeGitPath;
+        // Resolve symbolic references through the same store, including HEAD
+        // in a linked worktree pointing at a shared branch.
+        var seen = default(HashSet<string>);
         while (true)
         {
-            var name = currentLocation.
-                Replace("refs/heads/", string.Empty).
-                Replace("refs/remotes/", string.Empty).
-                Replace("refs/tags/", string.Empty);
-            names.Add(name);
-
-            if (await GetCandidateFilePathAsync(
-                repository, currentLocation.Replace('/', Path.DirectorySeparatorChar), ct) is not { } cp)
+            ct.ThrowIfCancellationRequested();
+            CheckReferenceName(name);
+            if (await repository.references.ReadAsync(gitPath, name, ct) is not { } value)
             {
-                if (currentLocation.StartsWith("refs/heads/"))
-                {
-                    if (repository.referenceCache.Branches.TryGetValue(name, out var branchHash))
-                    {
-                        return new(branchHash, names.ToArray());
-                    }
-                }
-                else if (currentLocation.StartsWith("refs/remotes/"))
-                {
-                    if (repository.referenceCache.RemoteBranches.TryGetValue(name, out var branchHash))
-                    {
-                        return new(branchHash, names.ToArray());
-                    }
-                }
-                else if (currentLocation.StartsWith("refs/tags/") &&
-                    repository.referenceCache.Tags.TryGetValue(name, out var tagReferenceHash))
-                {
-                    return new(tagReferenceHash.ObjectOrCommitHash, names.ToArray());
-                }
-
-                // Not found.
                 return null;
             }
-
-            using var fs = await repository.fileSystem.OpenAsync(cp.Path, false, ct);
-            var tr = new AsyncTextReader(fs);
-
-            var line = await tr.ReadLineAsync(ct);
-            if (line == null)
+            if (value.Target == null)
             {
-                throw new InvalidDataException(
-                    $"Could not parse {currentLocation}.");
+                var shortName = name.StartsWith("refs/heads/", StringComparison.Ordinal) ? name.Substring(11) :
+                    name.StartsWith("refs/remotes/", StringComparison.Ordinal) ? name.Substring(13) :
+                    name.StartsWith("refs/tags/", StringComparison.Ordinal) ? name.Substring(10) : name;
+                return new(value.Hash, shortName, value.Peeled);
             }
-
-            if (!line.StartsWith("ref: "))
+            seen ??= new();
+            if (!seen.Add(name))
             {
-                return new(Hash.Parse(line.Trim()), names.ToArray());
+                throw new InvalidDataException($"Circular symbolic reference: {name}");
             }
-
-            currentLocation = line.Substring(5);
+            name = value.Target;
         }
     }
 
     public static Task<PrimitiveReflogEntry[]> ReadStashesAsync(
         Repository repository, CancellationToken ct) =>
         ReadReflogEntriesAsync(repository, "refs/stash", ct);
-    
+
     public static Task<PrimitiveReflogEntry[]> ReadReflogEntriesAsync(
         Repository repository, PrimitiveReference reference, CancellationToken ct) =>
         ReadReflogEntriesAsync(repository, reference.RelativePath, ct);
 
-    public static async Task<PrimitiveReflogEntry[]> ReadReflogEntriesAsync(
+    public static Task<PrimitiveReflogEntry[]> ReadReflogEntriesAsync(
         Repository repository, string refRelativePath, CancellationToken ct)
     {
-        if (await GetCandidateFilePathAsync(
-            repository, repository.fileSystem.Combine("logs", refRelativePath), ct) is not { } cp)
-        {
-            return new PrimitiveReflogEntry[]{};
-        }
-
-        using var fs = await repository.fileSystem.OpenAsync(cp.Path, false, ct);
-        var tr = new AsyncTextReader(fs);
-
-        var entries = new List<PrimitiveReflogEntry>();
-        while (true)
-        {
-            var line = await tr.ReadLineAsync(ct);
-            if (line == null)
-            {
-                break;
-            }
-
-            if (PrimitiveReflogEntry.TryParse(line, out var reflogEntry))
-            {
-                entries.Add(reflogEntry);
-            }
-        }
-
-        return entries.ToArray();
+        CheckReferenceName(refRelativePath);
+        return repository.references.ReadReflogAsync(refRelativePath, ct);
     }
 
     public static async Task<PrimitiveReference[]> ReadReferencesAsync(
-        Repository repository,
-        ReferenceTypes type,
-        CancellationToken ct)
+        Repository repository, ReferenceTypes type, CancellationToken ct)
     {
-        var candidatePaths = await GetCandidateFilePathsAsync(
-            repository, repository.fileSystem.Combine("refs", GetReferenceTypeName(type)), "*", ct);
-        var references = (await repository.concurrentScope.WhenAll(ct,
-            candidatePaths.
-            Select((async cp =>
-            {
-                if (await ReadHashAsync(
-                    repository,
-                    cp.Path.Substring(cp.GitPath.Length + 1),
-                    ct) is not { } results)
-                {
-                    return default(PrimitiveReference?);
-                }
-                else
-                {
-                    return new(
-                        cp.Path.Substring(cp.BasePath.Length + 1).Replace(Path.DirectorySeparatorChar, '/'),
-                        cp.Path.Substring(cp.GitPath.Length + 1).Replace(Path.DirectorySeparatorChar, '/'),
-                        results.Hash);
-                }
-            }
-            )))).
-            CollectValue(reference => reference).
-            ToDictionary(reference => reference.Name);
-
-        // Branches may not all be placed in `refs/*/`.
-        // Therefore, information obtained from FETCH_HEAD and packed-refs is also covered.
-        switch (type)
-        {
-            case ReferenceTypes.Branches:
-                foreach (var entry in repository.referenceCache.Branches)
-                {
-                    if (!references.ContainsKey(entry.Key))
-                    {
-                        references.Add(
-                            entry.Key,
-                            new(entry.Key, $"refs/heads/{entry.Key}", entry.Value));
-                    }
-                }
-                break;
-            case ReferenceTypes.RemoteBranches:
-                foreach (var entry in repository.referenceCache.RemoteBranches)
-                {
-                    if (!references.ContainsKey(entry.Key))
-                    {
-                        references.Add(
-                            entry.Key,
-                            new(entry.Key, $"refs/remotes/{entry.Key}", entry.Value));
-                    }
-                }
-                break;
-            default:
-                throw new InvalidOperationException();
-        }
-
-        return references.Values.ToArray();
+        var prefix = type == ReferenceTypes.Branches ? "refs/heads/" : "refs/remotes/";
+        var names = await repository.references.GetNamesAsync(prefix, ct);
+        return (await repository.concurrentScope.WhenAll(ct, names.Select(async name =>
+            await ReadHashAsync(repository, name, ct) is { } value ?
+                new PrimitiveReference(name.Substring(prefix.Length), name, value.Hash) :
+                default(PrimitiveReference?)))).
+            CollectValue(reference => reference).ToArray();
     }
 
     public static async Task<PrimitiveTagReference[]> ReadTagReferencesAsync(
-        Repository repository,
-        CancellationToken ct)
+        Repository repository, CancellationToken ct)
     {
-        var candidatePaths = await GetCandidateFilePathsAsync(
-            repository, repository.fileSystem.Combine("refs", "tags"), "*", ct);
-        var references = (await repository.concurrentScope.WhenAll(ct,
-            candidatePaths.
-            Select((async cp =>
-            {
-                if (await ReadHashAsync(
-                    repository,
-                    cp.Path.Substring(cp.GitPath.Length + 1),
-                    ct) is not { } results)
-                {
-                    return default(PrimitiveTagReference?);
-                }
-                else
-                {
-                    return new(
-                        cp.Path.Substring(cp.BasePath.Length + 1).Replace(Path.DirectorySeparatorChar, '/'),
-                        cp.Path.Substring(cp.GitPath.Length + 1).Replace(Path.DirectorySeparatorChar, '/'),
-                        results.Hash,
-                        null);
-                }
-            }
-            )))).
-            CollectValue(reference => reference).
-            ToDictionary(reference => reference.Name);
-
-        // Tags may not all be placed in `refs/*/`.
-        // Therefore, information obtained from FETCH_HEAD and packed-refs is also covered.
-        foreach (var entry in repository.referenceCache.Tags)
-        {
-            if (!references.ContainsKey(entry.Key))
-            {
-                references.Add(
-                    entry.Key,
-                    new(entry.Key, $"refs/tags/{entry.Key}", entry.Value.ObjectOrCommitHash, entry.Value.CommitHash));
-            }
-        }
-
-        return references.Values.ToArray();
+        const string prefix = "refs/tags/";
+        var names = await repository.references.GetNamesAsync(prefix, ct);
+        return (await repository.concurrentScope.WhenAll(ct, names.Select(async name =>
+            await ReadHashAsync(repository, name, ct) is { } value ?
+                new PrimitiveTagReference(name.Substring(prefix.Length), name, value.Hash, value.Peeled) :
+                default(PrimitiveTagReference?)))).
+            CollectValue(reference => reference).ToArray();
     }
 
     //////////////////////////////////////////////////////////////////////////

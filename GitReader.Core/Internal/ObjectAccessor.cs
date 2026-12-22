@@ -539,7 +539,7 @@ internal sealed class ObjectAccessor : IDisposable
                         using var hashCode = this.pool.Take(20);
                         Array.Copy(preloadBuffer, preloadIndex, hashCode, 0, hashCode.Length);
                         preloadIndex += hashCode.Length;
-                        var referenceHash = new Hash(hashCode);
+                        var referenceHash = new Hash(hashCode, 0);
 
                         var stream = new ConcatStream(
                             new PreloadedStream(preloadBuffer.Detach(), preloadIndex, read),

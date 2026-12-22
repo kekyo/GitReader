@@ -62,13 +62,14 @@ It has the following features:
 * Fully asynchronous operation without any sync-over-async implementation.
 * Only contains 100% managed code. Independent of any external libraries other than the BCL and its compliant libraries.
 * Reliable zlib decompression using the .NET standard deflate implementation.
+* Also supports repositories using the Git 3 'reftable' format.
 
 This library was designed from the ground up to replace `libgit2sharp`, on which [RelaxVersioner](https://github.com/kekyo/CenterCLR.RelaxVersioner) depended.
 It primarily fits the purpose of easily extracting commit information from a Git repository.
 
 ### Target .NET platforms
 
-* .NET 10.0 to 5.0
+* .NET 5.0 or upper
 * .NET Core 3.1 to 2.0
 * .NET Standard 2.1 to 1.6
 * .NET Framework 4.8.1 to 3.5
@@ -78,7 +79,7 @@ It primarily fits the purpose of easily extracting commit information from a Git
 F# 5.0 or upper, it contains F# friendly signature definition.
 (Asynchronous operations with `Async` type, elimination of null values with `Option`, etc.)
 
-* .NET 10.0 to 5.0
+* .NET 5.0 or upper
 * .NET Core 3.1 to 2.0
 * .NET Standard 2.1, 2.0
 * .NET Framework 4.8.1 to 4.6.1
@@ -772,9 +773,50 @@ GlobFilter filter3 = Glob.CreateExcludeFilterFromGitignore(gitignoreLines);
 
 This rule may not be useful since official Git does not define any standard patterns (except for ".git" which is forcibly excluded).
 
-Note: The `Glob` class assumes the path format to be POSIX path format. This means that the “backslash” character is part of the directory name or filename. When GitReader searches for a working directory, it replaces the backslash character with a slash character, depending on whether you are in a Windows environment or not. This is done by the `StandardFileSystem.ToPosixPath()` method.
+Note: The `Glob` class assumes the path format to be POSIX path format.
+This means that the “backslash” character is part of the directory name or filename.
+When GitReader searches for a working directory, it replaces the backslash character with a slash character,
+depending on whether you are in a Windows environment or not.
+This is done by the `StandardFileSystem.ToPosixPath()` method.
 
 ----
+
+## Note
+
+### TODO
+
+- Status of the following features planned for Git 3:
+  - [x] Support for the ‘reftable’ format
+  - [ ] Support for SHA256 commit IDs
+
+> Support for SHA256 commit IDs is planned for GitReader 2.0. At that time, assembly-level compatibility is expected to be lost.
+> When upgrading to version 2.0, you will need to build the application from source code.
+> Since the reftable implementation is still relatively new, bug fixes will continue to be made until version 2.0 is released;
+> however, please note that after version 2.0 is released, fixes will be made only for version 2.0.
+
+### Supported repository formats
+
+GitReader 1.19.0 adds support for SHA-1 repositories that store references such as branches and tags in `reftable`.
+GitReader detects the storage format from the repository configuration when you open it. You can use the existing C# and F# APIs with both `files` and `reftable`.
+
+| Object ID | `files` (individual files and `packed-refs`) | `reftable` (binary tables) |
+|---|---|---|
+| SHA-1 | Supported | Supported |
+| SHA-256 | `NotSupportedException` | `NotSupportedException` |
+
+SHA-256 support is planned for 2.0.
+If the repository uses an unsupported format or storage location, opening it throws `NotSupportedException` with the setting name and value.
+Conflicting format settings or detected corruption in reftable data cause an `InvalidDataException`.
+
+Pass exactly 20 bytes to `Hash(byte[])` or the implicit conversion from `byte[]` to `Hash`.
+Starting with 1.19.0, arrays longer than 20 bytes also cause an `ArgumentException`.
+To read a 20-byte SHA-1 hash from a larger buffer, specify the starting position with `new Hash(buffer, offset)`.
+
+[Git 2.50.1](https://github.com/git/git/blob/v2.50.1/refs/reftable-backend.c#L313)
+stores time zone offsets in the reference update history (reflog) as signed hours and minutes (HHMM).
+When the stored value is also a valid offset in minutes under the [reftable specification](https://git-scm.com/docs/reftable),
+GitReader interprets it as minutes.
+ The resulting offset may differ from the original.
 
 ## Contributed (Thanks!)
 
@@ -786,6 +828,10 @@ Apache-v2
 
 ## History
 
+* 1.19.0
+  * Added support for SHA-1 reftable repositories and fixed how GitReader reads HEAD, reflogs and working directory status for linked worktrees.
+  * Distinguished unsupported repository formats from corrupt data with separate exceptions. Both `Hash(byte[])` and the implicit conversion now require exactly 20 bytes.
+  * Added .NET 11 assemblies.
 * 1.18.0:
   * Fixed dirty file detection when using submodules.
 * 1.17.0:

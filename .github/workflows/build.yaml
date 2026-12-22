@@ -10,7 +10,7 @@ jobs:
     #-----------------------------------------------------------------------
     # Checkout
 
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v7
       with:
         fetch-depth: 0
     #   lfs: true
@@ -28,7 +28,7 @@ jobs:
     # Setup environments
 
     - name: Setup .NET
-      uses: actions/setup-dotnet@v3
+      uses: actions/setup-dotnet@v6
       with:
         dotnet-version: |
           2.2.x
@@ -38,6 +38,8 @@ jobs:
           7.0.x
           8.0.x
           9.0.x
+          10.0.x
+          11.0.x
 
     - name: Setup mono
       run:
@@ -60,9 +62,23 @@ jobs:
     #-----------------------------------------------------------------------
     # Test
 
-    - name: Test
-      run: dotnet test --no-restore --verbosity normal -p:Configuration=Release -p:Platform="Any CPU" -p:BuildIdentifier=${GITHUB_RUN_NUMBER} -p:CITest=True GitReader.sln
+    - name: Test .NET
+      run: |
+        for framework in net8.0 net9.0 net10.0 net11.0; do
+          dotnet test GitReader.sln --no-build --configuration Release --framework "$framework" --verbosity normal
+        done
       timeout-minutes: 10
+
+    - name: Test .NET Framework 4.8 on Mono
+      run: |
+        # VSTest in the .NET 11 SDK dropped Mono support. Scope the .NET 10 SDK to this step.
+        cd "$(mktemp -d "$RUNNER_TEMP/net48.XXXXXX")"
+        dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+        dotnet test "$GITHUB_WORKSPACE"/*.Tests/bin/Release/net48/*.Tests.dll --logger "console;verbosity=normal"
+      timeout-minutes: 10
+
+    - name: Check Git repository formats on Mono and .NET
+      run: bash tests/gitrefstest/verify.sh
 
     #-----------------------------------------------------------------------
     # Deploy packages (develop)

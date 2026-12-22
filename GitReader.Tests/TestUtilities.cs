@@ -34,7 +34,9 @@ internal static class TestUtilities
         var startInfo = new ProcessStartInfo
         {
             FileName = "git",
-            Arguments = arguments,
+            Arguments = arguments == "init" ?
+                "-c init.defaultRefFormat=files -c init.defaultRefStorageFormat=files init --object-format=sha1 --initial-branch=main" :
+                arguments,
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

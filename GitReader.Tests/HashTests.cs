@@ -17,6 +17,29 @@ namespace GitReader;
 
 public sealed class HashTests
 {
+    [TestCase(19)]
+    [TestCase(21)]
+    [TestCase(32)]
+    public void RejectIncorrectByteLength(int length)
+    {
+        var bytes = new byte[length];
+        Assert.Throws<ArgumentException>(() => new Hash(bytes));
+        Assert.Throws<ArgumentException>(() => { Hash hash = bytes; });
+    }
+
+    [Test]
+    public void ReadExactValueOrSliceOfLargerBuffer()
+    {
+        var bytes = Enumerable.Range(1, 20).Select(i => (byte)i).ToArray();
+        Hash hash = bytes;
+        Assert.AreEqual(bytes, hash.HashCode);
+        var buffer = new byte[32];
+        bytes.CopyTo(buffer, 3);
+        Assert.AreEqual(hash, new Hash(buffer, 3));
+        Assert.Throws<ArgumentException>(() => new Hash(buffer, 13));
+        Assert.Throws<ArgumentException>(() => new Hash(buffer, -1));
+    }
+
     [Test]
     public void Constructor1()
     {

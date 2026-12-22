@@ -21,6 +21,48 @@ open System.Threading.Tasks
 type public PrimitiveRepositoryTests() =
 
     [<Test>]
+    member _.ReadReftable() = task {
+        use! repository = Repository.Factory.openPrimitive(RepositoryTestsSetUp.getBasePath("reftable"))
+        let! head = repository.getCurrentHeadReference() |> unwrapOptionAsy
+        let! logs = repository.getRelatedReflogs(head)
+        let! stashes = repository.getStashes()
+        Assert.That(head.Name, Is.EqualTo("main"))
+        Assert.That(logs.Length, Is.EqualTo(8))
+        Assert.That(logs.[0].Message, Is.EqualTo("commit (initial): initial"))
+        Assert.That(stashes.[0].Message, Is.EqualTo("On main: stash-1"))
+    }
+
+    [<Test>]
+    member _.ReadReftableWorktreeHeads() = task {
+        let root = RepositoryTestsSetUp.getBasePath("reftable-worktrees")
+        use! empty = Repository.Factory.openPrimitive(Path.Combine(root, "empty"))
+        let! unborn = empty.getCurrentHeadReference()
+        Assert.That(Option.isNone unborn, Is.True)
+        use! linked = Repository.Factory.openPrimitive(Path.Combine(root, "linked"))
+        let! detached = linked.getCurrentHeadReference() |> unwrapOptionAsy
+        Assert.That(detached.Name, Is.EqualTo("HEAD"))
+        Assert.That(detached.Target.ToString(), Is.EqualTo("be3a439e853a6d341445f7248f1e8c682529e34f"))
+        let! logs = linked.getRelatedReflogs(detached)
+        Assert.That(logs.Length, Is.EqualTo(1))
+    }
+
+    [<Test>]
+    member _.RejectSha256BeforeReadingReferences() = task {
+        let path = RepositoryTestsSetUp.getBasePath("sha256")
+        let git = Directory.CreateDirectory(Path.Combine(path, ".git"))
+        File.WriteAllText(Path.Combine(git.FullName, "config"), "[core]\nrepositoryformatversion = 1\n[extensions]\nobjectformat = sha256\n")
+        let! result = Repository.Factory.openPrimitive(path) |> Async.Catch
+        match result with
+        | Choice2Of2 error ->
+            let cause = error.GetBaseException()
+            Assert.That(cause, Is.TypeOf<NotSupportedException>())
+            Assert.That(cause.Message, Does.Contain("sha256"))
+        | Choice1Of2 repository ->
+            repository.Dispose()
+            Assert.Fail("Opened a SHA-256 repository.")
+    }
+
+    [<Test>]
     member _.GetCommitDirectly() = task {
         use! repository = Repository.Factory.openPrimitive(
             RepositoryTestsSetUp.getBasePath("test1"))

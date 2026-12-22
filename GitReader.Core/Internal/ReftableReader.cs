@@ -1,0 +1,288 @@
+﻿////////////////////////////////////////////////////////////////////////////
+//
+// GitReader - Lightweight Git local repository traversal library.
+// Copyright (c) Kouji Matsui (@kozy_kekyo, @kekyo@mi.kekyo.net)
+//
+// Licensed under Apache-v2: https://opensource.org/licenses/Apache-2.0
+//
+////////////////////////////////////////////////////////////////////////////
+
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace GitReader.Internal;
+
+// Read one immutable table in file order. A full snapshot doesn't need the
+// optional lookup indexes, so only decode reference and log records.
+internal static class ReftableReader
+{
+    private static uint Crc32(byte[] buffer, int count)
+    {
+        var crc = uint.MaxValue;
+        for (var i = 0; i < count; i++)
+        {
+            crc ^= buffer[i];
+            for (var bit = 0; bit < 8; bit++)
+            {
+                crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0U : 0xedb88320U);
+            }
+        }
+        return ~crc;
+    }
+
+    private static async Task ReadFullyAsync(
+        Stream stream, byte[] buffer, int offset, int count, CancellationToken ct)
+    {
+        while (count > 0)
+        {
+            ct.ThrowIfCancellationRequested();
+            var read = await stream.ReadAsync(buffer, offset, count, ct);
+            if (read == 0)
+            {
+                throw new InvalidDataException("Unexpected end of reftable.");
+            }
+            offset += read;
+            count -= read;
+        }
+    }
+
+    // DeflateStream does not report the number of compressed bytes consumed
+    // on all targets. Only let it read ahead within the current deflate byte.
+    // All file I/O still uses pooled buffers and asynchronous reads.
+    private sealed class LogInput : MemoryStream
+    {
+        public LogInput(byte[] bytes, int count) :
+            base(bytes, 0, count, false)
+        {
+            Position = 2;
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) =>
+            base.Read(buffer, offset, Math.Min(count, 1));
+    }
+
+    private static uint Adler32(byte[] buffer, int offset, int length)
+    {
+        uint a = 1;
+        uint b = 0;
+        for (var index = offset; index < length; index++)
+        {
+            a = (a + buffer[index]) % 65521;
+            b = (b + a) % 65521;
+        }
+        return (b << 16) | a;
+    }
+
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+    private static async ValueTask<int> ReadLogAsync(
+#else
+    private static async Task<int> ReadLogAsync(
+#endif
+        Stream stream, BufferPool pool, ReftableStack stack,
+        int start, int length, long end, CancellationToken ct)
+    {
+        // block_len describes the uncompressed block. Reserve room for zlib
+        // overhead when the input is incompressible.
+        var count = (int)Math.Min(end - stream.Position, length + (length >> 3) + 64);
+        if (length < start + 6 || count < 6)
+        {
+            throw new InvalidDataException("Truncated reftable log block.");
+        }
+        using var input = pool.Take(count);
+        await ReadFullyAsync(stream, input, 0, count, ct);
+        if ((input[0] & 15) != 8 || input[0] > 0x78 || (input[1] & 32) != 0 ||
+            ((input[0] << 8) | input[1]) % 31 != 0)
+        {
+            throw new InvalidDataException("Invalid reftable zlib header.");
+        }
+
+        using var output = pool.Take(length);
+        using var source = new LogInput(input, count);
+        using (var inflater = new DeflateStream(source, CompressionMode.Decompress, true))
+        {
+            var offset = start;
+            while (offset < length)
+            {
+                ct.ThrowIfCancellationRequested();
+                var read = inflater.Read(output, offset, length - offset);
+                if (read == 0)
+                {
+                    throw new InvalidDataException("Truncated reftable log data.");
+                }
+                offset += read;
+            }
+            if (inflater.Read(output, 0, 1) != 0)
+            {
+                throw new InvalidDataException("Invalid reftable log length.");
+            }
+        }
+
+        var consumed = (int)source.Position;
+        if (consumed > count - 4)
+        {
+            throw new InvalidDataException("Missing reftable log checksum.");
+        }
+        Utilities.MakeBigEndian(input, consumed, 4);
+        if (BitConverter.ToUInt32(input, consumed) != Adler32(output, start, length))
+        {
+            throw new InvalidDataException("Invalid reftable log checksum.");
+        }
+        new ReftableBlock(output, start, length).ReadLogs(stack, ct);
+        return consumed + 4;
+    }
+
+    public static async Task ReadAsync(
+        Stream stream, BufferPool pool, ReftableStack stack, CancellationToken ct)
+    {
+        using var header = pool.Take(28);
+        await ReadFullyAsync(stream, header, 0, 24, ct);
+        if (header[0] != 'R' || header[1] != 'E' || header[2] != 'F' || header[3] != 'T')
+        {
+            throw new InvalidDataException("Invalid reftable signature.");
+        }
+        var headerSize = header[4] switch
+        {
+            1 => 24,
+            2 => 28,
+            _ => throw new InvalidDataException($"Invalid reftable version: {header[4]}"),
+        };
+        if (headerSize == 28)
+        {
+            await ReadFullyAsync(stream, header, 24, 4, ct);
+            if (header[24] != 's' || header[25] != 'h' || header[26] != 'a' || header[27] != '1')
+            {
+                throw new InvalidDataException("Reftable hash format does not match SHA-1.");
+            }
+        }
+
+        var blockSize = ReftableBlock.UInt24(header, 5);
+        var min = ReftableBlock.UInt64(header, 8);
+        var max = ReftableBlock.UInt64(header, 16);
+        var footerSize = headerSize + 44;
+        var end = stream.Length - footerSize;
+        if (max < min || end < headerSize)
+        {
+            throw new InvalidDataException("Invalid reftable header.");
+        }
+
+        using var footer = pool.Take(footerSize);
+        stream.Position = end;
+        await ReadFullyAsync(stream, footer, 0, footerSize, ct);
+        for (var i = 0; i < headerSize; i++)
+        {
+            if (header[i] != footer[i])
+            {
+                throw new InvalidDataException("Reftable headers disagree.");
+            }
+        }
+        var checksum = Crc32(footer, footerSize - 4);
+        Utilities.MakeBigEndian(footer, footerSize - 4, 4);
+        if (BitConverter.ToUInt32(footer, footerSize - 4) != checksum)
+        {
+            throw new InvalidDataException("Invalid reftable footer checksum.");
+        }
+
+        long Position(int field)
+        {
+            var offset = ReftableBlock.UInt64(footer, headerSize + field * 8);
+            if (field == 1)
+            {
+                // The low five bits describe the abbreviated object ID length.
+                offset >>= 5;
+            }
+            if (offset != 0 && (offset < (ulong)headerSize || offset >= (ulong)end))
+            {
+                throw new InvalidDataException("Invalid reftable section position.");
+            }
+            return (long)offset;
+        }
+
+        var refIndex = Position(0);
+        var objects = Position(1);
+        var objectIndex = Position(2);
+        var logs = Position(3);
+        var logIndex = Position(4);
+        using var blockHeader = pool.Take(4);
+        var position = 0L;
+        var inLogs = false;
+        var foundLogIndex = false;
+        while (position < end)
+        {
+            var prefix = position == 0 ? headerSize : 0;
+            if (end - position < prefix + 4)
+            {
+                throw new InvalidDataException("Truncated reftable block header.");
+            }
+            stream.Position = position + prefix;
+            await ReadFullyAsync(stream, blockHeader, 0, 4, ct);
+            var type = blockHeader[0];
+            var length = ReftableBlock.UInt24(blockHeader, 1);
+            if (type == 'g')
+            {
+                if ((!inLogs && position != logs) || foundLogIndex)
+                {
+                    throw new InvalidDataException("Invalid reftable log position.");
+                }
+                inLogs = true;
+                var limit = logIndex == 0 ? end : logIndex;
+                position += prefix + 4 + await ReadLogAsync(
+                    stream, pool, stack, prefix + 4, length, limit, ct);
+                continue;
+            }
+            if (inLogs)
+            {
+                // The footer points to the highest index level. Unlike the
+                // compressed logs, each index block can be padded.
+                if (type != 'i' || logIndex == 0)
+                {
+                    throw new InvalidDataException("Invalid reftable log index.");
+                }
+                foundLogIndex |= position == logIndex;
+            }
+
+            if (length < prefix + 6 || length > end - position ||
+                (blockSize != 0 && length > blockSize) ||
+                (type != 'r' && type != 'i' && type != 'o') ||
+                (position == 0 && type != 'r') ||
+                (position == refIndex && refIndex != 0 && type != 'i') ||
+                (position == objects && objects != 0 && type != 'o') ||
+                (position == objectIndex && objectIndex != 0 && type != 'i') ||
+                (!inLogs && logs != 0 && position + length > logs))
+            {
+                throw new InvalidDataException("Invalid reftable block.");
+            }
+
+            if (type == 'r')
+            {
+                using var buffer = pool.Take(length);
+                var start = prefix + 4;
+                await ReadFullyAsync(stream, buffer, start, length - start, ct);
+                new ReftableBlock(buffer, start, length).ReadReferences(stack, max - min, ct);
+            }
+
+            // The last block can omit padding even in an aligned file.
+            var next = position + length;
+            if (blockSize > length && next < end && next != logs)
+            {
+                stream.Position = next;
+                await ReadFullyAsync(stream, blockHeader, 0, 1, ct);
+                if (blockHeader[0] == 0)
+                {
+                    next = position + blockSize;
+                }
+            }
+            if (next > end || (!inLogs && logs != 0 && next > logs))
+            {
+                throw new InvalidDataException("Invalid reftable padding.");
+            }
+            position = next;
+        }
+        if ((logs != 0 && !inLogs) || (logIndex != 0 && !foundLogIndex))
+        {
+            throw new InvalidDataException("Missing reftable log section.");
+        }
+    }
+}
