@@ -301,7 +301,11 @@ internal static class RepositoryAccessor
                 // possible incomplete final character. Keep tag and ref parsing strict.
                 using var bytes = new MemoryStream();
                 await streamResult.Stream.CopyToAsync(bytes, 4096, repository.pool, ct);
+#if NETSTANDARD1_6
+                body = Encoding.UTF8.GetString(bytes.ToArray(), 0, (int)bytes.Length);
+#else
                 body = Encoding.UTF8.GetString(bytes.GetBuffer(), 0, (int)bytes.Length);
+#endif
             }
             else
             {

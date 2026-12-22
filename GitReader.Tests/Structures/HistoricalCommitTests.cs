@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
+/// <summary>Read objects that cannot be produced by a normal checkout on every platform.</summary>
 public sealed class HistoricalCommitTests
 {
     private readonly string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
@@ -19,6 +20,7 @@ public sealed class HistoricalCommitTests
     private async Task<string> GitAsync(string args) =>
         (await TestUtilities.RunGitCommandWithOutputAsync(path, args)).Trim();
 
+    /// <summary>Build a tree with a symbolic link directly in the index.</summary>
     [SetUp]
     public async Task CreateTree()
     {
@@ -30,6 +32,7 @@ public sealed class HistoricalCommitTests
         tree = await GitAsync("write-tree");
     }
 
+    /// <summary>Remove the private repository after each case.</summary>
     [TearDown]
     public void RemoveRepository() => Directory.Delete(path, true);
 
