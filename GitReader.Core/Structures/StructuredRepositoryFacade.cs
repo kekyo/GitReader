@@ -342,9 +342,7 @@ internal static class StructuredRepositoryFacade
     {
         var (repository, _) = GetRelatedRepository(commit);
 
-        return repository.Tags.Values.
-            Collect(tag => (tag.ObjectHash is { } oh && oh.Equals(commit.Hash)) ? tag : null).
-            ToArray();
+        return repository.TagsByCommit[commit.Hash].ToArray();
     }
 
     public static async Task<TreeRoot> GetTreeAsync(

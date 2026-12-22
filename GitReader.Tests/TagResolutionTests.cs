@@ -241,6 +241,35 @@ public sealed class TagResolutionTests
         Assert.That((await alias.GetAnnotationAsync()).Message, Is.EqualTo("first\n"));
     }
 
+    /// <summary>Lookup order and membership match a full scan, including concurrent first queries.</summary>
+    [Test]
+    public async Task TagsForHistory()
+    {
+        await Git("tag lone");
+        await Git("commit --allow-empty -m middle");
+        await Git("commit --allow-empty -m latest");
+        await Git("tag beta");
+        await Git("tag -a -m alpha alpha");
+        await Git("tag -a -m second gamma alpha");
+        await Git("tag tree HEAD^{tree}");
+        File.WriteAllText(Path.Combine(path, "file"), "data");
+        await Git("add file");
+        await Git("tag blob :file");
+        await Git("pack-refs --all");
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var head = await repository.Head!.GetHeadCommitAsync();
+        var parent = await head.GetPrimaryParentCommitAsync();
+        var first = await parent!.GetPrimaryParentCommitAsync();
+        var commits = new[] { head, parent!, first! };
+        var expected = commits.Select(c => repository.Tags.Values.
+            Where(t => t.Type == ObjectTypes.Commit && t.ObjectHash.Equals(c.Hash)).ToArray()).ToArray();
+        Assert.That(expected.Select(a => a.Length), Is.EqualTo(new[] { 3, 0, 1 }));
+        var results = await Task.WhenAll(Enumerable.Range(0, 30).Select(i =>
+            Task.Run(() => commits[i % commits.Length].Tags.ToArray())));
+        for (var i = 0; i < results.Length; i++)
+            Assert.That(results[i], Is.EqualTo(expected[i % expected.Length]));
+    }
+
     /// <summary>A malformed object pointing back to itself cannot loop indefinitely.</summary>
     [Test]
     public async Task CircularTag()
