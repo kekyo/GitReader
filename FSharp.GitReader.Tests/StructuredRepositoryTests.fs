@@ -183,7 +183,8 @@ type public StructuredRepositoryTests() =
         let! commit = repository.getCommit(
             "1205dc34ce48bda28fc543daaf9525a9bb6e6d10") |> unwrapOptionAsy
         let! treeRoot = commit.getTreeRoot()
-        Assert.That(treeRoot.Hash.ToString(), Is.EqualTo("1205dc34ce48bda28fc543daaf9525a9bb6e6d10"))
+        Assert.That(treeRoot.Hash.ToString(), Is.EqualTo("5462bf28fdc4681762057cac7704730b1c590b38"))
+        Assert.That(treeRoot.CommitHash, Is.EqualTo(commit.Hash))
         Assert.That(treeRoot.Children |> Seq.length, Is.EqualTo(8))
         Assert.That(treeRoot.Children |> Seq.exists (fun c -> c.Name = ".github"), Is.True)
         Assert.That(treeRoot.Children |> Seq.exists (fun c -> c.Name = "build-nupkg.bat"), Is.True)

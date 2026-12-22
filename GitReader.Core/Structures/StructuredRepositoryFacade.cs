@@ -378,6 +378,7 @@ internal static class StructuredRepositoryFacade
                             directory.SetChildren(children);
                             return (TreeEntry)directory;
                         case PrimitiveSpecialModes.Blob:
+                        case PrimitiveSpecialModes.Tree: // 120000 is a symlink. Its blob contains the link target.
                             return new TreeBlobEntry(
                                 rwr, entry.Hash, entry.Name, modeFlags, parent);
                         case PrimitiveSpecialModes.SubModule:
@@ -391,7 +392,7 @@ internal static class StructuredRepositoryFacade
             Where(entry => entry != null).
             ToArray();
 
-        var treeRoot = new TreeRoot(commit.Hash);
+        var treeRoot = new TreeRoot(rootTree.Hash, commit.Hash);
         var children = await GetChildrenAsync(rootTree.Children, treeRoot);
         treeRoot.SetChildren(children);
 

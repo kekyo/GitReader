@@ -24,9 +24,10 @@ internal static class Program
 {
     public static int Main(string[] args)
     {
-        if (args.Length != 1 && (args.Length != 2 || args[1] is not ("--details" or "--bulk" or "--submodule")))
+        if (args.Length != 1 && (args.Length != 2 ||
+            args[1] is not ("--details" or "--bulk" or "--annotations" or "--submodule" or "--snapshot" or "--checkpoint")))
         {
-            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--submodule]");
+            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--annotations|--submodule|--snapshot|--checkpoint]");
             return 1;
         }
 
@@ -39,7 +40,10 @@ internal static class Program
             {
                 "--details" => ReadDetailsAsync(args[0]),
                 "--bulk" => ReadBulkAsync(args[0]),
+                "--annotations" => ReadBulkAsync(args[0], true),
                 "--submodule" => ReadSubmoduleAsync(args[0]),
+                "--snapshot" => ReadAsync(args[0], snapshotOnly: true),
+                "--checkpoint" => ReadAsync(args[0], branchLogs: true),
                 _ => ReadAsync(args[0]),
             };
             read.ContinueWith(_ => done.Set());
@@ -58,7 +62,7 @@ internal static class Program
         $"{hash} {committer.RawFormat} {message}";
 
     // A single enumeration avoids a per-name scan of a large files backend.
-    private static async Task ReadBulkAsync(string path)
+    private static async Task ReadBulkAsync(string path, bool annotations = false)
     {
         using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
         using var structured = await Repository.Factory.OpenStructureAsync(path);
@@ -75,8 +79,22 @@ internal static class Program
                 tag.Type != resolved.Type || !tag.ObjectHash.Equals(resolved.Hash) ||
                 !Nullable.Equals(annotation?.Tagger, resolved.Tagger) || annotation?.Message != resolved.Message)
                 throw new InvalidDataException($"Tag data differs for {reference.Name}.");
-            Console.WriteLine($"{reference.RelativePath} {outer} {tag.Type.ToString().ToLowerInvariant()} " +
-                $"{tag.ObjectHash} {Encoding.UTF8.GetByteCount(resolved.Message ?? string.Empty)}");
+            var line = $"{reference.RelativePath} {outer} {tag.Type.ToString().ToLowerInvariant()} {tag.ObjectHash}";
+            Console.WriteLine(annotations ? line : $"{line} {Encoding.UTF8.GetByteCount(resolved.Message ?? string.Empty)}");
+        }
+        if (!annotations)
+            return;
+        foreach (var tag in structured.Tags.Values.OrderBy(t => t.Name, StringComparer.Ordinal))
+        {
+            var annotation = tag.HasAnnotation ? await tag.GetAnnotationAsync() : null;
+            Console.Write($"{annotation?.Tagger?.RawFormat}\0{annotation?.Message}\0\n");
+        }
+        foreach (var id in structured.Tags.Values.Where(t => t.Type == ObjectTypes.Commit).
+            Select(t => t.ObjectHash).Distinct().OrderBy(id => id.ToString(), StringComparer.Ordinal))
+        {
+            var commit = await structured.GetCommitAsync(id);
+            foreach (var tag in commit!.Tags.OrderBy(t => t.Name, StringComparer.Ordinal))
+                Console.WriteLine($"{id} refs/tags/{tag.Name}");
         }
     }
 
@@ -124,7 +142,7 @@ internal static class Program
         }
     }
 
-    private static async Task ReadAsync(string path)
+    private static async Task ReadAsync(string path, bool snapshotOnly = false, bool branchLogs = false)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
         using var structured = await Repository.Factory.OpenStructureAsync(path);
@@ -136,7 +154,10 @@ internal static class Program
         if (head is { } current)
         {
             Console.WriteLine($"HEAD {current.Name} {current.Target}");
-            var logs = (await repository.GetRelatedReflogsAsync(current)).Reverse().ToArray();
+        }
+        if (!snapshotOnly && head is { } logged)
+        {
+            var logs = (await repository.GetRelatedReflogsAsync(logged)).Reverse().ToArray();
             var entries = await structured.GetHeadReflogsAsync();
             if (!logs.Select(e => $"{e.Old} {FormatLog(e.Current, e.Committer, e.Message)}").
                 SequenceEqual(entries.Select(e => $"{e.OldCommit} {FormatLog(e.Commit, e.Committer, e.Message)}")))
@@ -158,7 +179,8 @@ internal static class Program
         {
             throw new InvalidDataException("Branch lists differ between the two APIs.");
         }
-        foreach (var group in branches.GroupBy(b => b.Name))
+        // Large snapshots compare the complete enumeration without rescanning it per name.
+        foreach (var group in branches.Where(_ => !snapshotOnly && !branchLogs).GroupBy(b => b.Name))
         {
             var matches = await repository.GetBranchAllHeadReferenceAsync(group.Key);
             if (!matches.SequenceEqual(group) ||
@@ -177,6 +199,8 @@ internal static class Program
         {
             Console.WriteLine(reference);
         }
+        if (snapshotOnly)
+            return;
         var stashes = (await repository.GetStashesAsync()).Reverse().
             Select(e => FormatLog(e.Current, e.Committer, e.Message)).ToArray();
         if (!stashes.SequenceEqual(structured.Stashes.Select(e => FormatLog(e.Hash, e.Committer, e.Message))))
@@ -186,6 +210,13 @@ internal static class Program
         foreach (var entry in stashes)
         {
             Console.WriteLine($"stash {entry}");
+        }
+        if (branchLogs)
+        {
+            foreach (var branch in branches.Where(b => b.RelativePath.StartsWith("refs/heads/", StringComparison.Ordinal)).
+                OrderBy(b => b.Name, StringComparer.Ordinal))
+                foreach (var entry in (await repository.GetRelatedReflogsAsync(branch)).Reverse())
+                    Console.WriteLine($"{branch.Name} {FormatLog(entry.Current, entry.Committer, entry.Message)}");
         }
         // The controlled history also checks Old, which git reflog show omits.
         foreach (var branch in branches.Where(b => b.RelativePath == "refs/heads/sequence"))

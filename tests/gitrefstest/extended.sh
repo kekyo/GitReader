@@ -25,6 +25,11 @@ record_state() {
     check_details "$repo"
 }
 
+if [[ ${2:-} == --updates ]]; then
+    source "$(dirname "$0")/updates.sh"
+    return
+fi
+
 # Check migration and maintenance independently, including an actual stash
 # and reflogs on opposite sides of midnight in two negative time zones.
 repo="$scratch/migration"
@@ -83,6 +88,15 @@ for storage in files reftable; do
     echo "$storage child=$child" | tee -a "$report/run"
     echo "topic $oid $oid nested" > "$scratch/expected"
     "${reader[@]}" "$repo" --submodule > "$scratch/actual"
+    diff -u "$scratch/expected" "$scratch/actual"
+    git worktree add -qb linked "$repo-linked"
+    git worktree add -qd "$repo-detached"
+    check_details "$repo" "$repo-linked" "$repo-detached"
+    git worktree lock "$repo-linked"
+    git pack-refs --all
+    check_details "$repo" "$repo-linked" "$repo-detached"
+    "${reader[@]}" "$repo" --submodule > "$scratch/actual"
+    echo "topic $oid $oid nested" > "$scratch/expected"
     diff -u "$scratch/expected" "$scratch/actual"
 done
 

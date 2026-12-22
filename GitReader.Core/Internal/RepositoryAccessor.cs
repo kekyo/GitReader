@@ -274,9 +274,9 @@ internal static class RepositoryAccessor
                 return null;
             }
 
-            var tr = new AsyncTextReader(streamResult.Stream);
             if (headerOnly)
             {
+                var tr = new AsyncTextReader(streamResult.Stream);
                 // Stop at the separator even when the annotation contains a large signature.
                 while (await tr.ReadLineAsync(ct) is { } header)
                 {
@@ -293,7 +293,24 @@ internal static class RepositoryAccessor
                 }
                 throw new InvalidDataException($"Incomplete tag header: {hash}");
             }
-            var body = await tr.ReadToEndAsync(ct);
+            string body;
+            if (streamResult.Type == ObjectTypes.Commit)
+            {
+                // Historical commits can contain undeclared non-UTF-8 author names
+                // and messages. Decode the complete byte sequence, including a
+                // possible incomplete final character. Keep tag and ref parsing strict.
+                using var bytes = new MemoryStream();
+                await streamResult.Stream.CopyToAsync(bytes, 4096, repository.pool, ct);
+#if NETSTANDARD1_6
+                body = Encoding.UTF8.GetString(bytes.ToArray(), 0, (int)bytes.Length);
+#else
+                body = Encoding.UTF8.GetString(bytes.GetBuffer(), 0, (int)bytes.Length);
+#endif
+            }
+            else
+            {
+                body = await new AsyncTextReader(streamResult.Stream).ReadToEndAsync(ct);
+            }
 
             var start = 0;
             var index = 0;

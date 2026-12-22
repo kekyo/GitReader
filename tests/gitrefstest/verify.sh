@@ -190,6 +190,31 @@ if [[ ${1:-} == --extended ]]; then
     exit 0
 fi
 
+# Gitlinks and links need no checkout. CRLF attributes must not affect raw blob comparison.
+(
+    repo="$scratch/export"
+    scripts=$(cd "$(dirname "$0")/.." && pwd)
+    git init -q --template= -b main "--$format=reftable" "$repo"
+    cd "$repo"
+    git commit --allow-empty -qm base
+    echo '*.bat text eol=crlf' > .gitattributes
+    git add .gitattributes
+    link=$(printf '../target' | git hash-object -w --stdin)
+    batch=$(printf '@echo off\n' | git hash-object -w --stdin)
+    git update-index --add --cacheinfo "120000,$link,link"
+    git update-index --add --cacheinfo "100644,$batch,script.bat"
+    git update-index --add --cacheinfo "160000,$(git rev-parse HEAD),child"
+    git commit -qm entries
+    TMPDIR="$scratch" bash "$scripts/test-tree.sh" "$repo" HEAD
+    git ls-tree -rtz HEAD > "$scratch/expected"
+    dotnet "$scripts/gitexporttest/bin/Release/net10.0/gitexporttest.dll" \
+        --manifest "$repo" "$(git rev-parse HEAD)" "$scratch/blobs" > "$scratch/actual"
+    printf '%s %s' "$(git rev-parse 'HEAD^{tree}')" "$(git rev-parse HEAD)" | cmp - "$scratch/blobs.root"
+    cmp "$scratch/expected" "$scratch/actual"
+    git cat-file blob "$link" | cmp - "$scratch/blobs/$link"
+    git cat-file blob "$batch" | cmp - "$scratch/blobs/$batch"
+)
+
 for hash in sha1 sha256; do
     for storage in files reftable; do
         step=0

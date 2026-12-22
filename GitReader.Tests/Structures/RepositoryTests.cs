@@ -222,11 +222,11 @@ public sealed class RepositoryTests
         var commit = await repository.GetCommitAsync(
             "1205dc34ce48bda28fc543daaf9525a9bb6e6d10");
 
-        var treeRoot = await commit!.GetTreeRootAsync();
-
         Assert.That(commit, Is.Not.Null);
+        var treeRoot = await commit!.GetTreeRootAsync();
         Assert.That(treeRoot, Is.Not.Null);
-        Assert.That(treeRoot.Hash.ToString(), Is.EqualTo("1205dc34ce48bda28fc543daaf9525a9bb6e6d10"));
+        Assert.That(treeRoot.Hash.ToString(), Is.EqualTo("5462bf28fdc4681762057cac7704730b1c590b38"));
+        Assert.That(treeRoot.CommitHash, Is.EqualTo(commit!.Hash));
         Assert.That(treeRoot.Children, Is.Not.Null);
         Assert.That(treeRoot.Children.Count, Is.GreaterThan(5));
         Assert.That(treeRoot.Children.Any(c => c.Name == "README.md"), Is.True);
