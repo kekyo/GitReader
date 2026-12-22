@@ -9,6 +9,7 @@
 
 using GitReader.IO;
 using GitReader.Primitive;
+using GitReader.Structures;
 using NUnit.Framework;
 using System;
 using System.IO;
@@ -31,6 +32,8 @@ public sealed class PackLookupTests
         public bool MissingPack;
         public bool LoseNextIndex;
         public bool CancelNext;
+        public bool HeadersOnly;
+        public byte[]? InvalidHeader;
 
         public async Task<string[]> GetFilesAsync(string path, string match, CancellationToken ct)
         {
@@ -60,7 +63,9 @@ public sealed class PackLookupTests
                 LoseNextIndex = false;
                 throw new FileNotFoundException(path);
             }
-            return inner.OpenAsync(path, seekable, ct);
+            return HeadersOnly && path.EndsWith(".pack", StringComparison.Ordinal) ?
+                Task.FromResult<Stream>(new HeaderStream(File.ReadAllBytes(path), InvalidHeader)) :
+                inner.OpenAsync(path, seekable, ct);
         }
 
         public string Combine(params string[] paths) => inner.Combine(paths);
@@ -77,6 +82,45 @@ public sealed class PackLookupTests
             inner.GetDirectoryEntriesAsync(path, ct);
         public Task<TemporaryFileDescriptor> CreateTemporaryAsync(CancellationToken ct) =>
             inner.CreateTemporaryAsync(ct);
+    }
+
+    private sealed class HeaderStream(byte[] data, byte[]? invalid) : MemoryStream(data)
+    {
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+        {
+            if (count > 32)
+                throw new InvalidOperationException("Unexpected full pack read.");
+            if (invalid != null)
+            {
+                if (offset != 0) return Task.FromResult(0);
+                invalid.CopyTo(buffer, offset);
+                return Task.FromResult(invalid.Length);
+            }
+            return base.ReadAsync(buffer, offset, Math.Min(count, 3), ct);
+        }
+    }
+
+    /// <summary>Type lookup follows both kinds of delta through short header reads.</summary>
+    [Test]
+    public async Task ResolveWithoutBodies()
+    {
+        var fs = new PackFiles { HeadersOnly = true };
+        using var repository = await Repository.Factory.OpenStructureAsync(Root, fs);
+        Assert.That(repository.Tags.Count, Is.EqualTo(8));
+        Assert.That(repository.Tags.Values.All(tag => tag.Type == ObjectTypes.Blob), Is.True);
+    }
+
+    /// <summary>Reject truncated sizes, missing base IDs and non-decreasing delta offsets.</summary>
+    [Test]
+    public async Task InvalidPackHeaders()
+    {
+        foreach (var header in new byte[][] { [0x80], [0x70, 1], [0x60, 0], [0x50] })
+        {
+            var fs = new PackFiles { HeadersOnly = true, InvalidHeader = header };
+            using var repository = await Repository.Factory.OpenPrimitiveAsync(Root, fs);
+            var reference = await repository.GetTagReferenceAsync("ofs01");
+            Assert.ThrowsAsync<InvalidDataException>(async () => await repository.GetTagAsync(reference));
+        }
     }
 
     /// <summary>Concurrent first reads share a single list of indexes.</summary>

@@ -234,7 +234,7 @@ internal static class RepositoryAccessor
 
     //////////////////////////////////////////////////////////////////////////
 
-    private static ObjectAccessor GetObjectAccessor(
+    internal static ObjectAccessor GetObjectAccessor(
         Repository repository)
     {
         if (repository.objectAccessor == null)

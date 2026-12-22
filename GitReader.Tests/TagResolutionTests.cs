@@ -189,4 +189,71 @@ public sealed class TagResolutionTests
         repository.Dispose();
         Assert.ThrowsAsync<InvalidOperationException>(async () => await tag.GetAnnotationAsync());
     }
+
+    /// <summary>The peeled ID and target type remain readable without the outer object.</summary>
+    [Test]
+    public async Task PeeledTreeWithoutAnnotation()
+    {
+        await Git("tag -a -m tree v1 HEAD^{tree}");
+        await Git("pack-refs --all");
+        var missing = await RemoveObjectAsync("refs/tags/v1");
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var tag = repository.Tags["v1"];
+        Assert.That(tag.Type, Is.EqualTo(ObjectTypes.Tree));
+        Assert.That(tag.TagHash!.Value.ToString(), Is.EqualTo(missing));
+        var error = Assert.ThrowsAsync<InvalidDataException>(async () => await tag.GetAnnotationAsync());
+        Assert.That(error!.Message, Does.Contain(missing));
+    }
+
+    /// <summary>A malformed object pointing back to itself cannot loop indefinitely.</summary>
+    [Test]
+    public async Task CircularTag()
+    {
+        await Git("tag -a -m inner inner");
+        await Git("tag -a -m outer outer inner");
+        var outer = (await TestUtilities.RunGitCommandWithOutputAsync(path, "rev-parse outer")).Trim();
+        var inner = await RemoveObjectAsync("inner");
+        string FileName(string id) => Path.Combine(path, ".git", "objects", id.Substring(0, 2), id.Substring(2));
+        File.Copy(FileName(outer), FileName(inner));
+        using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        var reference = await repository.GetTagReferenceAsync("outer");
+        var error = Assert.ThrowsAsync<InvalidDataException>(async () => await repository.GetTagAsync(reference));
+        Assert.That(error!.Message, Does.Contain("Circular"));
+    }
+}
+
+/// <summary>Unpeeled tag chains generated with Git 2.54.0 and verified with rev-parse and cat-file.</summary>
+public sealed class NestedTagTests
+{
+    /// <summary>Preserve the outer annotation and the final target across both APIs.</summary>
+    [TestCase(ObjectTypes.Commit, "73773aa8d06532f68a618d3837b888f8b1f7e54b")]
+    [TestCase(ObjectTypes.Tree, "98bb0de54b9c32efa77a6e931d21e8567cd5215a")]
+    [TestCase(ObjectTypes.Blob, "63499e4ea8e096b831515ceb1d5a7593e4d87ae5")]
+    public async Task ResolveNested(ObjectTypes type, string expected)
+    {
+        var root = RepositoryTestsSetUp.GetBasePath("nested-tags");
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(root);
+        using var repository = await Repository.Factory.OpenStructureAsync(root);
+        var refs = await primitive.GetTagReferencesAsync();
+        foreach (var depth in new[] { 10, 100 })
+        {
+            var name = $"{type.ToString().ToLowerInvariant()}-{depth}";
+            var reference = refs.Single(r => r.Name == name);
+            Assert.That(reference.CommitHash, Is.Null);
+            var resolved = await primitive.GetTagAsync(reference);
+            Assert.That(await primitive.GetTagAsync(await primitive.GetTagReferenceAsync(name)), Is.EqualTo(resolved));
+            Assert.That(resolved.Hash.ToString(), Is.EqualTo(expected));
+            Assert.That(resolved.Type, Is.EqualTo(type));
+            Assert.That(resolved.Name, Is.EqualTo(name));
+            Assert.That(resolved.Message, Is.EqualTo(name + "\n"));
+            Assert.That(resolved.Tagger!.Value.Name, Is.EqualTo("Reader" + depth));
+            var tag = repository.Tags[name];
+            Assert.That(tag.Type, Is.EqualTo(type));
+            Assert.That(tag.TagHash, Is.EqualTo(reference.ObjectOrCommitHash));
+            Assert.That(tag.ObjectHash, Is.EqualTo(resolved.Hash));
+            var annotation = await tag.GetAnnotationAsync();
+            Assert.That(annotation.Message, Is.EqualTo(resolved.Message));
+            Assert.That(annotation.Tagger, Is.EqualTo(resolved.Tagger));
+        }
+    }
 }

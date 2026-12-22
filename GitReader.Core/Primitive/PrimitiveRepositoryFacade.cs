@@ -139,8 +139,18 @@ internal static class PrimitiveRepositoryFacade
 #endif
     {
         // A peeled ID identifies the final object, but neither its type nor
-        // the annotation. Read the outer tag even for packed refs and reftables.
+        // the annotation. Only skip the outer tag when no annotation was requested.
         var name = tagReference.Name;
+        if (!includeAnnotation || !tagReference.CommitHash.HasValue)
+        {
+            var candidate = tagReference.CommitHash ?? tagReference.ObjectOrCommitHash;
+            if (await RepositoryAccessor.GetObjectAccessor(repository).
+                GetObjectTypeAsync(candidate, ct) is { } type && type != ObjectTypes.Tag)
+            {
+                return new PrimitiveTag(candidate, type, name, null, null);
+            }
+        }
+
         if (await RepositoryAccessor.ReadTagAsync(
             repository, tagReference.ObjectOrCommitHash, name, ct, includeAnnotation) is not { } outer)
         {
