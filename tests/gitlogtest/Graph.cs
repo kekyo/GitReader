@@ -3,6 +3,7 @@
 
 #if NET10_0_OR_GREATER
 using GitReader.Primitive;
+using GitReader.Structures;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -61,25 +62,36 @@ internal static class Graph
     internal static async Task ReadAsync(string path, string roots)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
         var seen = new HashSet<Hash>();
-        var pending = new Queue<Hash>();
+        var pending = new Queue<Commit>();
         foreach (var id in File.ReadLines(roots).Select(Hash.Parse))
             if (seen.Add(id))
-                pending.Enqueue(id);
+                pending.Enqueue(await structured.GetCommitAsync(id) ?? throw new InvalidDataException(id.ToString()));
+
+        async Task<(PrimitiveCommit, Commit[])> ReadBothAsync(Commit commit)
+        {
+            var raw = await repository.GetCommitAsync(commit.Hash) ?? throw new InvalidDataException(commit.Hash.ToString());
+            var parents = await commit.GetParentCommitsAsync();
+            if (!raw.Hash.Equals(commit.Hash) || !raw.Author.Equals(commit.Author) ||
+                !raw.Committer.Equals(commit.Committer) || raw.Message != commit.GetMessage() ||
+                !raw.Parents.SequenceEqual(parents.Select(p => p.Hash)))
+                throw new InvalidDataException($"Commit APIs differ at {commit.Hash}.");
+            return (raw, parents);
+        }
 
         // Traverse from the tips independently. Never take the list of parents from Git.
         while (pending.Count > 0)
         {
-            var batch = new Task<PrimitiveCommit?>[Math.Min(16, pending.Count)];
+            var batch = new Task<(PrimitiveCommit, Commit[])>[Math.Min(16, pending.Count)];
             for (var i = 0; i < batch.Length; i++)
-                batch[i] = repository.GetCommitAsync(pending.Dequeue());
-            foreach (var item in await Task.WhenAll(batch))
+                batch[i] = ReadBothAsync(pending.Dequeue());
+            foreach (var (commit, parents) in await Task.WhenAll(batch))
             {
-                var commit = item ?? throw new InvalidDataException("Missing commit.");
                 Write(commit.Hash.ToString(), commit.TreeRoot.ToString(), string.Join(" ", commit.Parents),
                     commit.Author.RawFormat, commit.Committer.RawFormat, commit.Message);
-                foreach (var parent in commit.Parents)
-                    if (seen.Add(parent))
+                foreach (var parent in parents)
+                    if (seen.Add(parent.Hash))
                         pending.Enqueue(parent);
             }
         }

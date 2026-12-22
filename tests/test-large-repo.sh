@@ -74,3 +74,4 @@ for storage in files reftable; do
     if cmp -s "$out/git.order" "$base.order"; then order=same; else order=different; fi
     echo "$storage refs=$(wc -l < "$base.refs") commits=$(wc -l < "$base.graph") order=$order"
 done
+bash "$here/test-large-objects.sh" "$out"

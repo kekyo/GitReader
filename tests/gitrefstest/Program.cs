@@ -24,9 +24,9 @@ internal static class Program
 {
     public static int Main(string[] args)
     {
-        if (args.Length != 1 && (args.Length != 2 || args[1] is not ("--details" or "--bulk" or "--submodule" or "--snapshot")))
+        if (args.Length != 1 && (args.Length != 2 || args[1] is not ("--details" or "--bulk" or "--annotations" or "--submodule" or "--snapshot")))
         {
-            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--submodule|--snapshot]");
+            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--annotations|--submodule|--snapshot]");
             return 1;
         }
 
@@ -39,6 +39,7 @@ internal static class Program
             {
                 "--details" => ReadDetailsAsync(args[0]),
                 "--bulk" => ReadBulkAsync(args[0]),
+                "--annotations" => ReadBulkAsync(args[0], true),
                 "--submodule" => ReadSubmoduleAsync(args[0]),
                 "--snapshot" => ReadAsync(args[0], true),
                 _ => ReadAsync(args[0]),
@@ -59,7 +60,7 @@ internal static class Program
         $"{hash} {committer.RawFormat} {message}";
 
     // A single enumeration avoids a per-name scan of a large files backend.
-    private static async Task ReadBulkAsync(string path)
+    private static async Task ReadBulkAsync(string path, bool annotations = false)
     {
         using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
         using var structured = await Repository.Factory.OpenStructureAsync(path);
@@ -76,8 +77,22 @@ internal static class Program
                 tag.Type != resolved.Type || !tag.ObjectHash.Equals(resolved.Hash) ||
                 !Nullable.Equals(annotation?.Tagger, resolved.Tagger) || annotation?.Message != resolved.Message)
                 throw new InvalidDataException($"Tag data differs for {reference.Name}.");
-            Console.WriteLine($"{reference.RelativePath} {outer} {tag.Type.ToString().ToLowerInvariant()} " +
-                $"{tag.ObjectHash} {Encoding.UTF8.GetByteCount(resolved.Message ?? string.Empty)}");
+            var line = $"{reference.RelativePath} {outer} {tag.Type.ToString().ToLowerInvariant()} {tag.ObjectHash}";
+            Console.WriteLine(annotations ? line : $"{line} {Encoding.UTF8.GetByteCount(resolved.Message ?? string.Empty)}");
+        }
+        if (!annotations)
+            return;
+        foreach (var tag in structured.Tags.Values.OrderBy(t => t.Name, StringComparer.Ordinal))
+        {
+            var annotation = tag.HasAnnotation ? await tag.GetAnnotationAsync() : null;
+            Console.Write($"{annotation?.Tagger?.RawFormat}\0{annotation?.Message}\0\n");
+        }
+        foreach (var id in structured.Tags.Values.Where(t => t.Type == ObjectTypes.Commit).
+            Select(t => t.ObjectHash).Distinct().OrderBy(id => id.ToString(), StringComparer.Ordinal))
+        {
+            var commit = await structured.GetCommitAsync(id);
+            foreach (var tag in commit!.Tags.OrderBy(t => t.Name, StringComparer.Ordinal))
+                Console.WriteLine($"{id} refs/tags/{tag.Name}");
         }
     }
 

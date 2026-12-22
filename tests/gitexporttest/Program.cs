@@ -161,6 +161,10 @@ public static class Program
 
     private static Task MainAsync(string[] args)
     {
+#if NET10_0_OR_GREATER
+        if (args.Length == 4 && args[0] == "--manifest")
+            return Manifest.ReadAsync(args[1], args[2], args[3]);
+#endif
         if (args.Length == 3)
         {
             return CheckoutAsync(Console.Out, args[0], args[1], args[2]);
