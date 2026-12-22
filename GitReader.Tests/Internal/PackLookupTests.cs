@@ -141,6 +141,25 @@ public sealed class PackLookupTests
             base.ReadAsync(buffer, offset, Math.Min(count, 7), ct);
     }
 
+    private sealed class IndexWithoutCrcReads(byte[] data) : MemoryStream(data)
+    {
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct)
+        {
+            if (Position < 1032 + 5 * 24 && Position + count > 1032 + 5 * 20)
+                throw new InvalidOperationException("Reading the CRC table for an offset lookup.");
+            return base.ReadAsync(buffer, offset, count, ct);
+        }
+    }
+
+    /// <summary>Seekable indexes can locate objects without fetching pack CRCs.</summary>
+    [Test]
+    public async Task SkipUnusedCrcTable()
+    {
+        var fs = new PackFiles { Index = new IndexWithoutCrcReads(IndexBytes()) };
+        var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
+        Assert.That(index.TryGetValue(Id(255, 255), out _), Is.True);
+    }
+
     /// <summary>Resolve boundary and shared-prefix IDs, including indirect 64-bit offsets.</summary>
     [TestCase(false)]
     [TestCase(true)]
@@ -151,8 +170,8 @@ public sealed class PackLookupTests
         var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
         void Check(Hash id, ulong expected)
         {
-            Assert.That(index.TryGetValue(id, out var entry), Is.True);
-            Assert.That(entry.Offset, Is.EqualTo(expected));
+            Assert.That(index.TryGetValue(id, out var offset), Is.True);
+            Assert.That(offset, Is.EqualTo(expected));
         }
         Check(Id(0, 1), 12);
         Check(Id(0x80, 0), 0x300000004);
@@ -187,8 +206,8 @@ public sealed class PackLookupTests
         var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
         foreach (var i in new[] { 0, 1, 32768, 65534, 65535, 65536 })
         {
-            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20), out var entry), Is.True);
-            Assert.That(entry.Offset, Is.EqualTo(12 + i % 200));
+            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20), out var offset), Is.True);
+            Assert.That(offset, Is.EqualTo(12 + i % 200));
         }
     }
 

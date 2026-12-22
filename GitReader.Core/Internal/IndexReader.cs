@@ -15,20 +15,7 @@ using System.Threading.Tasks;
 
 namespace GitReader.Internal;
 
-internal readonly struct ObjectEntry
-{
-    public readonly ulong Offset;
-    public readonly uint Crc32;
-
-    public ObjectEntry(ulong offset, uint crc32)
-    {
-        this.Offset = offset;
-        this.Crc32 = crc32;
-    }
-}
-
-// Keep the sorted v2 tables in file order. A lookup reads only the offset and
-// CRC of the matching ID, without building one dictionary entry per object.
+// Keep the sorted v2 tables in file order. Decode only the matching offset.
 internal sealed class PackIndex
 {
     // Keep each ID contiguous, even when the entire ID table exceeds 2 GiB.
@@ -36,21 +23,19 @@ internal sealed class PackIndex
 
     private readonly int[] bounds;
     private readonly byte[][] ids;
-    private readonly byte[] crcs;
     private readonly byte[] offsets;
     private readonly byte[] largeOffsets;
 
     internal PackIndex(
-        int[] bounds, byte[][] ids, byte[] crcs, byte[] offsets, byte[] largeOffsets)
+        int[] bounds, byte[][] ids, byte[] offsets, byte[] largeOffsets)
     {
         this.bounds = bounds;
         this.ids = ids;
-        this.crcs = crcs;
         this.offsets = offsets;
         this.largeOffsets = largeOffsets;
     }
 
-    internal unsafe bool TryGetValue(Hash hash, out ObjectEntry entry)
+    internal unsafe bool TryGetValue(Hash hash, out ulong offset)
     {
         // Hash is a packed, byte-for-byte copy of the ID. Taking the address
         // of this local value avoids allocating a HashCode array per lookup.
@@ -76,19 +61,18 @@ internal sealed class PackIndex
             else
             {
                 var raw = IndexReader.UInt32(offsets, mid * 4);
-                ulong offset = raw;
+                offset = raw;
                 if ((raw & 0x80000000U) != 0)
                 {
                     var pos = (int)(raw & 0x7fffffffU) * 8;
                     offset = ((ulong)IndexReader.UInt32(largeOffsets, pos) << 32) |
                         IndexReader.UInt32(largeOffsets, pos + 4);
                 }
-                entry = new ObjectEntry(offset, IndexReader.UInt32(crcs, mid * 4));
                 return true;
             }
         }
 
-        entry = default;
+        offset = default;
         return false;
     }
 }
@@ -176,9 +160,23 @@ internal static class IndexReader
                 Throw(6);
         }
 
-        // Read CRC32 table.
-        var crcs = new byte[count * 4];
-        await ReadFullyAsync(crcs, crcs.Length, 7);
+        // Pack lookup needs no CRC32 values. A sequential file system must
+        // still consume this table, but can reuse a bounded scratch buffer.
+        var crcBytes = count * 4;
+        if (fs.CanSeek)
+        {
+            fs.Seek(crcBytes, SeekOrigin.Current);
+        }
+        else if (crcBytes != 0)
+        {
+            using var scratch = pool.Take(Math.Min(crcBytes, 65536));
+            while (crcBytes > 0)
+            {
+                var size = Math.Min(scratch.Length, crcBytes);
+                await ReadFullyAsync(scratch, size, 7);
+                crcBytes -= size;
+            }
+        }
 
         // Read offset table.
         var offsets = new byte[count * 4];
@@ -203,6 +201,6 @@ internal static class IndexReader
             Throw(10);
         var largeOffsets = new byte[largeCount * 8];
         await ReadFullyAsync(largeOffsets, largeOffsets.Length, 9);
-        return new PackIndex(bounds, ids, crcs, offsets, largeOffsets);
+        return new PackIndex(bounds, ids, offsets, largeOffsets);
     }
 }
