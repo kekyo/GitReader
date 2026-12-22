@@ -42,27 +42,26 @@ internal sealed class AsyncLock
 
     private readonly Disposer disposer;
     private readonly Queue<QueueEntry> queue = new();
-    private int running;
+    private bool held;
 
     public AsyncLock() =>
         this.disposer = new(this);
 
     public Disposer Lock()
     {
+        QueueEntry waiter;
         lock (this.queue)
         {
-            var running = this.running++;
-            if (running <= 0)
+            if (!this.held)
             {
+                this.held = true;
                 return this.disposer;
             }
-            else
-            {
-                var queueEntry = new QueueEntry(default);
-                this.queue.Enqueue(queueEntry);
-                return queueEntry.Wait();
-            }
+            waiter = new QueueEntry(default);
+            this.queue.Enqueue(waiter);
         }
+        // The owner needs the queue monitor to hand the lock to this waiter.
+        return waiter.Wait();
     }
 
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
@@ -73,9 +72,9 @@ internal sealed class AsyncLock
     {
         lock (this.queue)
         {
-            var running = this.running++;
-            if (running <= 0)
+            if (!this.held)
             {
+                this.held = true;
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
                 return new(this.disposer);
 #else
@@ -99,20 +98,22 @@ internal sealed class AsyncLock
     {
         while (true)
         {
-            if (this.running >= 1)
+            QueueEntry queueEntry;
+            lock (this.queue)
             {
-                this.running--;
+                if (this.queue.Count == 0)
+                {
+                    this.held = false;
+                    return;
+                }
+                queueEntry = this.queue.Dequeue();
             }
 
-            if (this.queue.Count == 0)
-            {
-                break;
-            }
-
-            var queueEntry = this.queue.Dequeue();
+            // Keep ownership during handoff. A continuation may synchronously
+            // release this lock or another one, so never run it under the monitor.
             if (queueEntry.SetResult(this.disposer))
             {
-                break;
+                return;
             }
         }
     }
@@ -130,13 +131,6 @@ internal sealed class AsyncLock
                 {
                     this.Unlock();
                 });
-            }
-            else if (count == 0)
-            {
-                lock (this.queue)
-                {
-                    this.InternalUnlock();
-                }
             }
             else
             {

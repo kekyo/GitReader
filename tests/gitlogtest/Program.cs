@@ -186,6 +186,15 @@ public static class Program
 
     private static Task MainAsync(string[] args)
     {
+#if NET10_0_OR_GREATER
+        if (args is ["--graph", var repository, var roots])
+            return Graph.ReadAsync(repository, roots);
+        if (args is ["--git"])
+        {
+            Graph.ReadGit();
+            return Task.CompletedTask;
+        }
+#endif
         if (args.Length == 1)
         {
             return WriteLogAsync(args[0]);

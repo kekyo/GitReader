@@ -34,6 +34,27 @@ public sealed class StructuredRepository : Repository
     internal ReadOnlyArray<Stash> stashes = null!;
 
     private ReadOnlyDictionary<string, Branch>? branches;
+    private readonly object tagIndexLock = new();
+    private volatile ILookup<Hash, Tag>? tagsByCommit;
+
+    // Most callers only enumerate Tags. Build this index on the first
+    // Commit.Tags query, preserving the enumeration order within each group.
+    internal ILookup<Hash, Tag> TagsByCommit
+    {
+        get
+        {
+            if (this.tagsByCommit == null)
+            {
+                lock (this.tagIndexLock)
+                {
+                    this.tagsByCommit ??= this.tags.Values.
+                        Where(tag => tag.Type == ObjectTypes.Commit).
+                        ToLookup(tag => tag.ObjectHash);
+                }
+            }
+            return this.tagsByCommit;
+        }
+    }
 
     /// <summary>
     /// Initializes a new instance of the StructuredRepository class.

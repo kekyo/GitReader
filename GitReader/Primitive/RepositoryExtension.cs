@@ -92,6 +92,7 @@ public static class RepositoryExtension
     /// <param name="tag">The tag reference.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the primitive tag.</returns>
+    /// <exception cref="System.IO.InvalidDataException">A required tag object is missing or invalid.</exception>
     public static Task<PrimitiveTag> GetTagAsync(
         this PrimitiveRepository repository,
         PrimitiveTagReference tag, CancellationToken ct = default) =>

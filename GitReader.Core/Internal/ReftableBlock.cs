@@ -9,6 +9,7 @@
 
 using GitReader.Primitive;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -19,6 +20,23 @@ namespace GitReader.Internal;
 // Always use the declared length, as the rented array can be larger.
 internal sealed class ReftableBlock
 {
+    // Each index entry must address an earlier block of the same section
+    // and repeat its final key. Keep only one key per block, never its buffer.
+    internal sealed class Section
+    {
+        internal readonly Dictionary<ulong, byte[]> Ends = new();
+        internal byte[]? Previous;
+
+        internal void Add(long position, ReftableBlock block)
+        {
+            var last = new byte[block.keyLength];
+            Array.Copy(block.key, last, last.Length);
+            Ends.Add((ulong)position, last);
+            Previous = last;
+        }
+    }
+
+    private readonly byte[]? previous;
     private readonly byte[] buffer;
     private readonly int end;
     private readonly int restartEnd;
@@ -27,9 +45,10 @@ internal sealed class ReftableBlock
     private byte[] key = Utilities.Empty<byte>();
     private int keyLength;
 
-    public ReftableBlock(byte[] buffer, int start, int length)
+    public ReftableBlock(byte[] buffer, int start, int length, byte[]? previous = null)
     {
         this.buffer = buffer;
+        this.previous = previous;
         position = start;
         restartEnd = length - 2;
         if (restartEnd < start)
@@ -109,7 +128,24 @@ internal sealed class ReftableBlock
             }
         }
 
-        keyLength = (int)(prefix + suffix);
+        // Keys are ordered by raw bytes. A shared prefix may even end in
+        // the middle of a UTF-8 character. Compare before overwriting it.
+        var prior = keyLength == 0 ? previous : key;
+        var priorLength = keyLength == 0 ? previous?.Length ?? 0 : keyLength;
+        var nextLength = (int)(prefix + suffix);
+        if (prior != null)
+        {
+            var i = (int)prefix;
+            while (i < priorLength && i < nextLength && prior[i] == buffer[position + i - (int)prefix])
+            {
+                i++;
+            }
+            if (i == nextLength || (i < priorLength && prior[i] > buffer[position + i - (int)prefix]))
+            {
+                throw new InvalidDataException("Reftable keys must be strictly increasing.");
+            }
+        }
+        keyLength = nextLength;
         if (keyLength > key.Length)
         {
             Array.Resize(ref key, keyLength);
@@ -131,6 +167,52 @@ internal sealed class ReftableBlock
     private Hash ReadHash() =>
         new(buffer, Take(Hash.Size));
 
+    public void ReadIndex(Section section, CancellationToken ct)
+    {
+        while (HasRecord())
+        {
+            ct.ThrowIfCancellationRequested();
+            if (ReadKey() != 0 || !section.Ends.TryGetValue(ReadVarint(), out var last) ||
+                keyLength != last.Length)
+            {
+                throw new InvalidDataException("Invalid reftable index record.");
+            }
+            for (var i = 0; i < keyLength; i++)
+            {
+                if (key[i] != last[i])
+                {
+                    throw new InvalidDataException("Incorrect reftable index key.");
+                }
+            }
+        }
+    }
+
+    public void ReadObjects(int abbreviation, HashSet<ulong> references, CancellationToken ct)
+    {
+        while (HasRecord())
+        {
+            ct.ThrowIfCancellationRequested();
+            var count = (ulong)ReadKey();
+            if (keyLength != abbreviation)
+            {
+                throw new InvalidDataException("Invalid reftable object key.");
+            }
+            // An extended count of zero means scan all reference blocks.
+            if (count == 0) count = ReadVarint();
+            ulong target = 0;
+            for (ulong i = 0; i < count; i++)
+            {
+                var delta = ReadVarint();
+                if ((i > 0 && delta == 0) || delta > ulong.MaxValue - target ||
+                    !references.Contains(target + delta))
+                {
+                    throw new InvalidDataException("Invalid reftable object position.");
+                }
+                target += delta;
+            }
+        }
+    }
+
     private bool HasRecord()
     {
         if (position < end)
@@ -150,7 +232,8 @@ internal sealed class ReftableBlock
         {
             ct.ThrowIfCancellationRequested();
             var type = ReadKey();
-            if (keyLength <= 9 || key[keyLength - 9] != 0 || type > 1)
+            if (keyLength <= 9 || key[keyLength - 9] != 0 || type > 1 ||
+                Array.IndexOf(key, (byte)0, 0, keyLength - 9) >= 0)
             {
                 throw new InvalidDataException("Invalid reftable log key.");
             }

@@ -234,7 +234,7 @@ internal static class RepositoryAccessor
 
     //////////////////////////////////////////////////////////////////////////
 
-    private static ObjectAccessor GetObjectAccessor(
+    internal static ObjectAccessor GetObjectAccessor(
         Repository repository)
     {
         if (repository.objectAccessor == null)
@@ -251,14 +251,14 @@ internal static class RepositoryAccessor
         Hash hash,
         Func<ObjectTypes, bool> validateType,
         Action<string, string> gotLine,
-        CancellationToken ct)
+        CancellationToken ct, bool headerOnly = false)
 #else
     private static async Task<string?> ParseObjectBodyAsync(
         Repository repository,
         Hash hash,
         Func<ObjectTypes, bool> validateType,
         Action<string, string> gotLine,
-        CancellationToken ct)
+        CancellationToken ct, bool headerOnly = false)
 #endif
     {
         var accessor = GetObjectAccessor(repository);
@@ -274,8 +274,43 @@ internal static class RepositoryAccessor
                 return null;
             }
 
-            var tr = new AsyncTextReader(streamResult.Stream);
-            var body = await tr.ReadToEndAsync(ct);
+            if (headerOnly)
+            {
+                var tr = new AsyncTextReader(streamResult.Stream);
+                // Stop at the separator even when the annotation contains a large signature.
+                while (await tr.ReadLineAsync(ct) is { } header)
+                {
+                    if (header.Length == 0)
+                    {
+                        return string.Empty;
+                    }
+                    var separator = header.IndexOf(' ');
+                    if (separator <= 0)
+                    {
+                        throw new InvalidDataException($"Invalid tag header: {hash}");
+                    }
+                    gotLine(header.Substring(0, separator), header.Substring(separator + 1));
+                }
+                throw new InvalidDataException($"Incomplete tag header: {hash}");
+            }
+            string body;
+            if (streamResult.Type == ObjectTypes.Commit)
+            {
+                // Historical commits can contain undeclared non-UTF-8 author names
+                // and messages. Decode the complete byte sequence, including a
+                // possible incomplete final character. Keep tag and ref parsing strict.
+                using var bytes = new MemoryStream();
+                await streamResult.Stream.CopyToAsync(bytes, 4096, repository.pool, ct);
+#if NETSTANDARD1_6
+                body = Encoding.UTF8.GetString(bytes.ToArray(), 0, (int)bytes.Length);
+#else
+                body = Encoding.UTF8.GetString(bytes.GetBuffer(), 0, (int)bytes.Length);
+#endif
+            }
+            else
+            {
+                body = await new AsyncTextReader(streamResult.Stream).ReadToEndAsync(ct);
+            }
 
             var start = 0;
             var index = 0;
@@ -386,28 +421,31 @@ internal static class RepositoryAccessor
     public static async ValueTask<PrimitiveTag?> ReadTagAsync(
         Repository repository,
         Hash hash,
-        CancellationToken ct)
+        string name,
+        CancellationToken ct, bool includeAnnotation = true)
 #else
     public static async Task<PrimitiveTag?> ReadTagAsync(
         Repository repository,
         Hash hash,
-        CancellationToken ct)
+        string name,
+        CancellationToken ct, bool includeAnnotation = true)
 #endif
     {
         var obj = default(Hash?);
         var objectType = default(ObjectTypes?);
         var tagName = default(string);
         var tagger = default(Signature?);
+        var directType = default(ObjectTypes?);
 
         if (await ParseObjectBodyAsync(
             repository,
             hash,
-            type => type switch
+            type =>
             {
-                ObjectTypes.Commit => false,
-                ObjectTypes.Tag => true,
-                _ => throw new InvalidDataException(
-                    $"It isn't tag object: {hash}")
+                // A lightweight tag can point directly to a commit, tree or
+                // blob. Its type is in the object header, not the ref table.
+                directType = type;
+                return type == ObjectTypes.Tag;
             },
             (key, operand) =>
             {
@@ -424,19 +462,19 @@ internal static class RepositoryAccessor
                     case "tag":
                         tagName = operand;
                         break;
-                    case "tagger":
+                    case "tagger" when includeAnnotation:
                         tagger = Signature.Parse(operand);
                         break;
                 }
             },
-            ct) is not { } message)
+            ct, !includeAnnotation) is not { } message)
         {
-            return null;
+            return directType is { } type ? new PrimitiveTag(hash, type, name, null, null) : null;
         }
 
         if (obj is { } o && objectType is { } ot && tagName is { } tn)
         {
-            return new(o, ot, tn, tagger, message);
+            return new(o, ot, tn, tagger, includeAnnotation ? message : null);
         }
         else
         {

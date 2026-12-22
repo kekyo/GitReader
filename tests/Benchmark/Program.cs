@@ -67,6 +67,23 @@ public class Program
 {
     public static void Main(string[] args)
     {
+#if NET10_0_OR_GREATER
+        if (args is ["--profile", .. var profile])
+        {
+            RepositoryProfile.RunAsync(profile).GetAwaiter().GetResult();
+            return;
+        }
+        if (args is ["--stress", var directory, var seconds])
+        {
+            ReadStress.RunAsync(directory, int.Parse(seconds)).GetAwaiter().GetResult();
+            return;
+        }
+        if (args is ["--tags", .. var options])
+        {
+            TagBenchmark.RunAsync(options).GetAwaiter().GetResult();
+            return;
+        }
+#endif
         if (args is [ var repoPath])
         {
             args = new[] { "--filter", "*GitRepo*", "--envVars", $"GIT_PATH:{repoPath}" };

@@ -1,24 +1,22 @@
 #!/bin/bash
-
-if [ ! -f git ]; then
-    git clone https://github.com/git/git.git
+# Compare an export without changing the source checkout or its index.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+path=${1:-"$here/git"}
+if (( $# == 0 )) && [[ ! -d "$path/.git" ]]; then
+    git clone --no-checkout https://github.com/git/git.git "$path"
 fi
-
-echo "Step 1: checkout with git command."
-
-cd git
-git checkout 5597cfdf47db94825213fefe78c4485e6a5702d8
-git checkout-index -a -f --prefix=../export.orig/
-cd ..
-
-echo "Step 2: extract with gitexporttest."
-
-rm -rf export
-dotnet gitexporttest/bin/Release/net6.0/gitexporttest.dll git 5597cfdf47db94825213fefe78c4485e6a5702d8 export
-
-echo "Step 3: Makes differ."
-
-diff -r -u export.orig/ export/
-
-echo "Done."
-echo ""
+oid=$(git -C "$path" rev-parse --verify "${2:-HEAD}^{commit}")
+out=$(mktemp -d)
+echo "Report: $out ($oid)"
+mkdir "$out/expected" "$out/actual"
+# checkout-index honors .gitattributes (including eol=crlf and smudge filters).
+# Override them in a private Git directory to compare the original blob bytes.
+git init -q --template= --object-format=sha1 -b main "$out"
+mkdir -p "$out/.git/info"
+git -C "$path" rev-parse --path-format=absolute --git-path objects > "$out/.git/objects/info/alternates"
+echo '* -text !eol -filter -ident -working-tree-encoding' > "$out/.git/info/attributes"
+git -C "$out" read-tree "$oid"
+git -C "$out" -c core.symlinks=false checkout-index -a --prefix="$out/expected/"
+dotnet "$here/gitexporttest/bin/Release/net10.0/gitexporttest.dll" --no-recurse-submodules "$path" "$oid" "$out/actual"
+diff -ru --no-dereference "$out/expected" "$out/actual"

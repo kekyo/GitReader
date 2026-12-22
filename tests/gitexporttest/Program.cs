@@ -39,7 +39,8 @@ public static class Program
 
     private static async Task CheckoutAsync(
         TextWriter tw,
-        string repositoryPath, string commitId, string toPath)
+        string repositoryPath, string commitId, string toPath,
+        bool recurseSubmodules = true)
     {
         if (Directory.Exists(toPath))
         {
@@ -91,7 +92,7 @@ public static class Program
             using var fs = new FileStream(
                 path, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 65536, true);
 
-            var stream = await openBlobAsync;
+            using var stream = await openBlobAsync;
 
             await stream.CopyToAsync(fs);
             await fs.FlushAsync();
@@ -141,7 +142,8 @@ public static class Program
                             {
                             }
                         }
-                        return ExtractSubModule(subModule, path);
+                        // git checkout-index creates an empty directory for a gitlink.
+                        return recurseSubmodules ? ExtractSubModule(subModule, path) : default;
                     default:
                         return default;
                 }
@@ -161,12 +163,18 @@ public static class Program
 
     private static Task MainAsync(string[] args)
     {
+        if (args.Length == 4 && args[0] == "--no-recurse-submodules")
+            return CheckoutAsync(Console.Out, args[1], args[2], args[3], false);
+#if NET10_0_OR_GREATER
+        if (args.Length == 4 && args[0] == "--manifest")
+            return Manifest.ReadAsync(args[1], args[2], args[3]);
+#endif
         if (args.Length == 3)
         {
             return CheckoutAsync(Console.Out, args[0], args[1], args[2]);
         }
 
-        Console.WriteLine("usage: gitcotest <repository path> <commit id> <to path>");
+        Console.WriteLine("usage: gitexporttest [--no-recurse-submodules] <repository path> <commit id> <to path>");
         return Task.CompletedTask;
     }
 

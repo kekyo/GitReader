@@ -288,6 +288,8 @@ if (await repository.GetCommitAsync(
     "6961a50ef3ad4e43ed9774daffd8457d32cf5e75") is Commit commit)
 {
     TreeRoot treeRoot = await commit.GetTreeRootAsync();
+    Console.WriteLine($"Tree: {treeRoot.Hash}");
+    Console.WriteLine($"Commit: {treeRoot.CommitHash}");
 
     foreach (TreeEntry entry in treeRoot.Children)
     {

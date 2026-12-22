@@ -332,10 +332,15 @@ public sealed class TreeSubModuleEntry :
 public sealed class TreeRoot :
     Tree, IParentTreeEntry
 {
-    internal TreeRoot(Hash hash) :
-        base(hash)
-    {
-    }
+    /// <summary>
+    /// The hash of the commit from which this root was obtained.
+    /// Multiple commits can share the same <see cref="Tree.Hash"/>.
+    /// </summary>
+    public readonly Hash CommitHash;
+
+    internal TreeRoot(Hash hash, Hash commitHash) :
+        base(hash) =>
+        this.CommitHash = commitHash;
 
     /// <summary>
     /// Gets the child entries of this tree root.
@@ -353,6 +358,7 @@ public sealed class TreeRoot :
     public override bool Equals(Tree rhs) =>
         rhs is TreeRoot r &&
         this.Hash.Equals(r.Hash) &&
+        this.CommitHash.Equals(r.CommitHash) &&
         this.Children.SequenceEqual(r.Children);
 
     /// <summary>
@@ -364,6 +370,7 @@ public sealed class TreeRoot :
         unchecked
         {
             var hashCode = this.Hash.GetHashCode();
+            hashCode = (hashCode * 397) ^ this.CommitHash.GetHashCode();
             return this.Children.Aggregate(
                 hashCode,
                 (agg, v) =>

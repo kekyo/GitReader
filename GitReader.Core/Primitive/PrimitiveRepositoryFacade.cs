@@ -114,7 +114,7 @@ internal static class PrimitiveRepositoryFacade
         var results = await RepositoryAccessor.ReadHashAsync(
             repository, relativePathOrLocation, ct);
         return results is { } r ?
-            new PrimitiveTagReference(tagName, relativePathOrLocation, r.Hash, null) :
+            new PrimitiveTagReference(tagName, relativePathOrLocation, r.Hash, r.Peeled) :
             throw new ArgumentException($"Could not find a tag: {tagName}");
     }
 
@@ -124,53 +124,55 @@ internal static class PrimitiveRepositoryFacade
     /// <param name="repository">The repository.</param>
     /// <param name="tagReference">The tag reference.</param>
     /// <param name="ct">The cancellation token.</param>
+    /// <param name="includeAnnotation">Read the outer annotation when requested.</param>
     /// <returns>A task that returns the primitive tag.</returns>
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
     public static async ValueTask<PrimitiveTag> GetTagAsync(
         Repository repository,
         PrimitiveTagReference tagReference,
-        CancellationToken ct)
+        CancellationToken ct, bool includeAnnotation = true)
 #else
     public static async Task<PrimitiveTag> GetTagAsync(
         Repository repository,
         PrimitiveTagReference tagReference,
-        CancellationToken ct)
+        CancellationToken ct, bool includeAnnotation = true)
 #endif
     {
-        // If produced a peeled-tag, we can get the commit hash with no additional costs.
-        if (tagReference.CommitHash is { } commitTarget)
+        // A peeled ID identifies the final object, but neither its type nor
+        // the annotation. Only skip the outer tag when no annotation was requested.
+        var name = tagReference.Name;
+        if (!includeAnnotation || !tagReference.CommitHash.HasValue)
         {
-            return new PrimitiveTag(
-                commitTarget,
-                ObjectTypes.Commit,
-                tagReference.Name,
-                null,
-                null);
+            var candidate = tagReference.CommitHash ?? tagReference.ObjectOrCommitHash;
+            if (await RepositoryAccessor.GetObjectAccessor(repository).
+                GetObjectTypeAsync(candidate, ct) is { } type && type != ObjectTypes.Tag)
+            {
+                return new PrimitiveTag(candidate, type, name, null, null);
+            }
         }
-        // If peeled-tags are not provided by the 'packed-refs' file at open time,
-        // a tag object will be read occur here. This is expensive and extends open time.
-        // However, since the commit hash cannot be identified without reading the tag object
-        // (given that this is a high-level interface), a compromise is made.
-        else if (await RepositoryAccessor.ReadTagAsync(
-            repository, tagReference.ObjectOrCommitHash, ct) is { } tag)
+
+        if (await RepositoryAccessor.ReadTagAsync(
+            repository, tagReference.ObjectOrCommitHash, name, ct, includeAnnotation) is not { } outer)
         {
-            return new PrimitiveTag(
-                tag.Hash,
-                tag.Type,
-                tagReference.Name,
-                tag.Tagger,
-                tag.Message);
+            // Repositories without local objects can still enumerate references,
+            // but there is no reliable fallback type for a missing object.
+            throw new InvalidDataException(
+                $"Missing tag object: {tagReference.ObjectOrCommitHash} ({name})");
         }
-        // If the read result shows that it is not a tag object, it is a commit object.
-        else
+
+        var target = outer;
+        HashSet<Hash>? seen = null;
+        while (target.Type == ObjectTypes.Tag)
         {
-            return new PrimitiveTag(
-                tagReference.ObjectOrCommitHash,
-                ObjectTypes.Commit,
-                tagReference.Name,
-                null,
-                null);
+            seen ??= new() { tagReference.ObjectOrCommitHash };
+            if (!seen.Add(target.Hash))
+            {
+                throw new InvalidDataException($"Circular tag reference: {name}");
+            }
+            target = await RepositoryAccessor.ReadTagAsync(repository, target.Hash, name, ct, false) ??
+                throw new InvalidDataException($"Missing nested tag: {target.Hash}");
         }
+        return new PrimitiveTag(target.Hash, target.Type, name, outer.Tagger, outer.Message);
     }
 
     /// <summary>
