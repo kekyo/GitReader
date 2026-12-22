@@ -7,6 +7,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
+using GitReader.Internal;
 using GitReader.Primitive;
 using NUnit.Framework;
 using System.IO;
@@ -16,6 +17,33 @@ namespace GitReader.IO;
 
 public sealed class DeltaDepthTests
 {
+    /// <summary>Concurrent tag walks evict earlier entries while another reader holds a clone.</summary>
+    [Test]
+    public async Task ReaderSurvivesEviction()
+    {
+        for (var pass = 0; pass < 2; pass++)
+        {
+            using var repository = await Repository.Factory.OpenPrimitiveAsync(
+                RepositoryTestsSetUp.GetBasePath("nested-tags"));
+            var reference = await repository.GetTagReferenceAsync("commit-100");
+            var objects = RepositoryAccessor.GetObjectAccessor(repository);
+            using var held = (await objects.OpenAsync(reference.ObjectOrCommitHash, false, default))!.Value;
+            Assert.That(held.Stream.ReadByte(), Is.EqualTo((int)'o'));
+            using (var other = (await objects.OpenAsync(reference.ObjectOrCommitHash, false, default))!.Value)
+            {
+                Assert.That(other.Stream.ReadByte(), Is.EqualTo((int)'o'));
+            }
+            var tree = await repository.GetTagReferenceAsync("tree-100");
+            var blob = await repository.GetTagReferenceAsync("blob-100");
+            var results = await Task.WhenAll(repository.GetTagAsync(tree), repository.GetTagAsync(blob));
+            Assert.That(results[0].Type, Is.EqualTo(ObjectTypes.Tree));
+            Assert.That(results[1].Type, Is.EqualTo(ObjectTypes.Blob));
+            using var reader = new StreamReader(held.Stream);
+            var rest = await reader.ReadToEndAsync();
+            Assert.That(rest, Does.StartWith("bject ").And.EndWith("\n\ncommit-100\n"));
+        }
+    }
+
     // Two packs verified with git verify-pack -v. Each delta copies the four
     // prefix bytes from its immediate predecessor and replaces both digits.
     /// <summary>Read a tagged blob by offset or by object ID through a chain of deltas.</summary>
