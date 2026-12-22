@@ -182,7 +182,8 @@ public readonly struct Signature : IEquatable<Signature>
             return false;
         }
 
-        var offset = new TimeSpan(hours, minutes, 0);
+        // The sign applies to both components, including offsets such as -0045.
+        var offset = new TimeSpan(hours, offsetString[0] == '-' ? -minutes : minutes, 0);
         var date = Utilities.FromUnixTimeSeconds(unixTime, offset);
 
         var mc = elements[dateIndex - 1];

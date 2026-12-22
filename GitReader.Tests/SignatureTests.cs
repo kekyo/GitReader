@@ -17,6 +17,19 @@ namespace GitReader;
 
 public sealed class SignatureTests
 {
+    /// <summary>Checks the signed minute component in file-based Git logs.</summary>
+    /// <param name="zone">Git's signed HHMM offset.</param>
+    /// <param name="minutes">Expected total offset in minutes.</param>
+    [TestCase("-0930", -570)]
+    [TestCase("-0045", -45)]
+    [TestCase("+1245", 765)]
+    public void ParseFractionalOffset(string zone, int minutes)
+    {
+        var signature = Signature.Parse($"Git Reader <reader@example.com> 1700000000 {zone}");
+        Assert.AreEqual(TimeSpan.FromMinutes(minutes), signature.Date.Offset);
+        Assert.AreEqual(1700000000L, signature.Date.ToUnixTimeSeconds());
+    }
+
     [Test]
     public void Constructor1()
     {
