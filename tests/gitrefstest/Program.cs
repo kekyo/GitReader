@@ -24,9 +24,10 @@ internal static class Program
 {
     public static int Main(string[] args)
     {
-        if (args.Length != 1 && (args.Length != 2 || args[1] is not ("--details" or "--bulk" or "--annotations" or "--submodule" or "--snapshot")))
+        if (args.Length != 1 && (args.Length != 2 ||
+            args[1] is not ("--details" or "--bulk" or "--annotations" or "--submodule" or "--snapshot" or "--checkpoint")))
         {
-            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--annotations|--submodule|--snapshot]");
+            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--annotations|--submodule|--snapshot|--checkpoint]");
             return 1;
         }
 
@@ -41,7 +42,8 @@ internal static class Program
                 "--bulk" => ReadBulkAsync(args[0]),
                 "--annotations" => ReadBulkAsync(args[0], true),
                 "--submodule" => ReadSubmoduleAsync(args[0]),
-                "--snapshot" => ReadAsync(args[0], true),
+                "--snapshot" => ReadAsync(args[0], snapshotOnly: true),
+                "--checkpoint" => ReadAsync(args[0], branchLogs: true),
                 _ => ReadAsync(args[0]),
             };
             read.ContinueWith(_ => done.Set());
@@ -140,7 +142,7 @@ internal static class Program
         }
     }
 
-    private static async Task ReadAsync(string path, bool snapshotOnly = false)
+    private static async Task ReadAsync(string path, bool snapshotOnly = false, bool branchLogs = false)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
         using var structured = await Repository.Factory.OpenStructureAsync(path);
@@ -178,7 +180,7 @@ internal static class Program
             throw new InvalidDataException("Branch lists differ between the two APIs.");
         }
         // Large snapshots compare the complete enumeration without rescanning it per name.
-        foreach (var group in branches.Where(_ => !snapshotOnly).GroupBy(b => b.Name))
+        foreach (var group in branches.Where(_ => !snapshotOnly && !branchLogs).GroupBy(b => b.Name))
         {
             var matches = await repository.GetBranchAllHeadReferenceAsync(group.Key);
             if (!matches.SequenceEqual(group) ||
@@ -208,6 +210,13 @@ internal static class Program
         foreach (var entry in stashes)
         {
             Console.WriteLine($"stash {entry}");
+        }
+        if (branchLogs)
+        {
+            foreach (var branch in branches.Where(b => b.RelativePath.StartsWith("refs/heads/", StringComparison.Ordinal)).
+                OrderBy(b => b.Name, StringComparer.Ordinal))
+                foreach (var entry in (await repository.GetRelatedReflogsAsync(branch)).Reverse())
+                    Console.WriteLine($"{branch.Name} {FormatLog(entry.Current, entry.Committer, entry.Message)}");
         }
         // The controlled history also checks Old, which git reflog show omits.
         foreach (var branch in branches.Where(b => b.RelativePath == "refs/heads/sequence"))
