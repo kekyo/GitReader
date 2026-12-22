@@ -9,36 +9,126 @@
 
 using GitReader.IO;
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace GitReader.Internal;
 
-internal readonly struct ObjectEntry
+// Keep the sorted v2 tables in file order. Decode only the matching offset.
+internal sealed class PackIndex
 {
-    public readonly ulong Offset;
-    public readonly uint Crc32;
+    // Keep each ID contiguous, even when the entire ID table exceeds 2 GiB.
+    internal const int IdsPerBlock = 65536;
 
-    public ObjectEntry(ulong offset, uint crc32)
+    private readonly int[] bounds;
+    private readonly byte[][] ids;
+    private readonly byte[] offsets;
+    private readonly byte[] largeOffsets;
+
+    internal PackIndex(
+        int[] bounds, byte[][] ids, byte[] offsets, byte[] largeOffsets)
     {
-        this.Offset = offset;
-        this.Crc32 = crc32;
+        this.bounds = bounds;
+        this.ids = ids;
+        this.offsets = offsets;
+        this.largeOffsets = largeOffsets;
+    }
+
+    internal unsafe bool TryGetValue(Hash hash, out ulong offset)
+    {
+        // Hash is a packed, byte-for-byte copy of the ID. Taking the address
+        // of this local value avoids allocating a HashCode array per lookup.
+        var key = (byte*)&hash;
+        var prefix = bounds.Length == 257 ? key[0] : (key[0] << 8) | key[1];
+        var lo = bounds[prefix];
+        var hi = bounds[prefix + 1];
+        while (lo < hi)
+        {
+            var mid = lo + (hi - lo) / 2;
+            var block = ids[mid / IdsPerBlock];
+            var start = mid % IdsPerBlock * Hash.Size;
+            var diff = 0;
+            for (var i = 0; i < Hash.Size; i++)
+            {
+                diff = key[i] - block[start + i];
+                if (diff != 0)
+                    break;
+            }
+            if (diff < 0)
+                hi = mid;
+            else if (diff > 0)
+                lo = mid + 1;
+            else
+            {
+                var raw = IndexReader.UInt32(offsets, mid * 4);
+                offset = raw;
+                if ((raw & 0x80000000U) != 0)
+                {
+                    var pos = (int)(raw & 0x7fffffffU) * 8;
+                    offset = ((ulong)IndexReader.UInt32(largeOffsets, pos) << 32) |
+                        IndexReader.UInt32(largeOffsets, pos + 4);
+                }
+                return true;
+            }
+        }
+
+        offset = default;
+        return false;
     }
 }
 
 internal static class IndexReader
 {
-    private const int hashTableBufferCount = 65536;
+    private const int twoBytePrefixCount = 1 << 16;
+
+    // For large packs, narrow the binary search to the first two bytes.
+    // The extra 256 KiB is independent of the number of objects.
+    private static unsafe int[]? ExpandFanout(byte[][] ids, int[] bounds, CancellationToken ct)
+    {
+        var result = new int[twoBytePrefixCount + 1];
+        var prefix = 0;
+        var index = 0;
+        foreach (var block in ids)
+        {
+            ct.ThrowIfCancellationRequested();
+            // Each block contains whole IDs, including the final block.
+            fixed (byte* start = block)
+            {
+                var end = start + block.Length;
+                for (var p = start; p < end; p += Hash.Size)
+                {
+                    var next = (p[0] << 8) | p[1];
+                    if (next < prefix)
+                        return null;
+                    while (prefix < next)
+                        result[++prefix] = index;
+                    index++;
+                }
+            }
+        }
+        while (prefix < twoBytePrefixCount)
+            result[++prefix] = index;
+
+        // Every 256th boundary must agree with the on-disk fanout.
+        for (var i = 1; i <= 256; i++)
+        {
+            if (result[i << 8] != bounds[i])
+                return null;
+        }
+        return result;
+    }
+
+    internal static uint UInt32(byte[] bytes, int offset) =>
+        ((uint)bytes[offset] << 24) | ((uint)bytes[offset + 1] << 16) |
+        ((uint)bytes[offset + 2] << 8) | bytes[offset + 3];
 
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
-    public static async ValueTask<Dictionary<Hash, ObjectEntry>> ReadIndexAsync(
-        string indexPath, IFileSystem fileSystem, BufferPool pool, CancellationToken ct)
+    public static async ValueTask<PackIndex> ReadIndexAsync(
 #else
-    public static async Task<Dictionary<Hash, ObjectEntry>> ReadIndexAsync(
-        string indexPath, IFileSystem fileSystem, BufferPool pool, CancellationToken ct)
+    public static async Task<PackIndex> ReadIndexAsync(
 #endif
+        string indexPath, IFileSystem fileSystem, BufferPool pool, CancellationToken ct)
     {
         void Throw(int step) =>
             throw new InvalidDataException(
@@ -46,13 +136,20 @@ internal static class IndexReader
 
         using var fs = await fileSystem.OpenAsync(indexPath, false, ct);
 
-        using var header = pool.Take(8);
-        var read = await fs.ReadAsync(header, 0, header.Length, ct);
-        if (read != header.Length)
+        async Task ReadFullyAsync(byte[] bytes, int length, int step)
         {
-            Throw(1);
+            for (var offset = 0; offset < length;)
+            {
+                ct.ThrowIfCancellationRequested();
+                var read = await fs.ReadAsync(bytes, offset, length - offset, ct);
+                if (read == 0)
+                    Throw(step);
+                offset += read;
+            }
         }
 
+        using var header = pool.Take(8);
+        await ReadFullyAsync(header, header.Length, 1);
         if (!(header[0] == 0xff &&   // signature
             header[1] == 0x74 &&
             header[2] == 0x4f &&
@@ -61,124 +158,100 @@ internal static class IndexReader
             Throw(2);
         }
 
-        Utilities.MakeBigEndian(header, 4, 4);
-        var version = BitConverter.ToUInt32(header, 4);
-        if (version != 2)
-        {
+        if (UInt32(header, 4) != 2)
             Throw(3);
-        }
 
-        // Skip fanout table.
-        using var fanoutTableBuffer = pool.Take(256 * 4);
-        read = await fs.ReadAsync(fanoutTableBuffer, 0, fanoutTableBuffer.Length, ct);
-        if (read != fanoutTableBuffer.Length)
+        // The fanout table gives exclusive upper bounds. Prepend zero so
+        // that even the first bucket has an explicit lower bound.
+        using var fanout = pool.Take(256 * 4);
+        await ReadFullyAsync(fanout, fanout.Length, 4);
+        var bounds = new int[257];
+        for (var i = 0; i < 256; i++)
         {
-            Throw(4);
+            var end = UInt32(fanout, i * 4);
+            if (end < bounds[i] || end > int.MaxValue / 4)
+                Throw(5);
+            bounds[i + 1] = (int)end;
         }
 
         // Take object count from last fanout entry.
-        Utilities.MakeBigEndian(fanoutTableBuffer, 255 * 4, 4);
-        var objectCount = BitConverter.ToUInt32(fanoutTableBuffer, 255 * 4);
-        if (objectCount == 0)
-        {
-            return new();
-        }
-        if (objectCount >= int.MaxValue)
-        {
+        var count = bounds[256];
+        if (fs.CanSeek && fs.Length - fs.Position < (long)count * (Hash.Size + 8) + 2 * Hash.Size)
             Throw(5);
+
+        // Read hash table. These blocks belong to the immutable index, not
+        // the scratch buffer pool. No per-ID copy or conversion is needed.
+        var ids = new byte[(count + PackIndex.IdsPerBlock - 1) / PackIndex.IdsPerBlock][];
+        for (var i = 0; i < ids.Length; i++)
+        {
+            var n = Math.Min(PackIndex.IdsPerBlock, count - i * PackIndex.IdsPerBlock);
+            var block = new byte[n * Hash.Size];
+            await ReadFullyAsync(block, block.Length, 6);
+            ids[i] = block;
         }
 
-        // Read hash table.
-        var sha1List = new Hash[objectCount];
-        using var hashTableBuffer = pool.Take(hashTableBufferCount * Hash.Size);
-
-        for (var index = 0; index < objectCount; )
+        // Only expand if there is at least one object per prefix on average.
+        if (count >= twoBytePrefixCount)
         {
-            var request = (int)Math.Min((objectCount - index) * Hash.Size, hashTableBuffer.Length);
-            read = await fs.ReadAsync(hashTableBuffer, 0, request, ct);
-            if (read != request)
-            {
+            if (ExpandFanout(ids, bounds, ct) is { } expanded)
+                bounds = expanded;
+            else
                 Throw(6);
-            }
+        }
+        else
+        {
+            byte Prefix(int index) =>
+                ids[index / PackIndex.IdsPerBlock][index % PackIndex.IdsPerBlock * Hash.Size];
 
-            for (var i = 0; i < read; i += Hash.Size)
+            for (var i = 0; i < 256; i++)
             {
-                using var buffer = pool.Take(Hash.Size);
-                Array.Copy(hashTableBuffer, i, buffer, 0, buffer.Length);
-
-                // (Copied, made safer buffer pooled array)
-                sha1List[index] = new Hash(buffer, 0);
-                index++;
+                if (bounds[i] != bounds[i + 1] &&
+                    (Prefix(bounds[i]) != i || Prefix(bounds[i + 1] - 1) != i))
+                    Throw(6);
             }
         }
 
-        // Read CRC32 table.
-        using var crc32TableBuffer = pool.Take((int)objectCount * 4);
-        read = await fs.ReadAsync(crc32TableBuffer, 0, crc32TableBuffer.Length, ct);
-        if (read != crc32TableBuffer.Length)
+        // Pack lookup needs no CRC32 values. A sequential file system must
+        // still consume this table, but can reuse a bounded scratch buffer.
+        var crcBytes = count * 4;
+        if (fs.CanSeek)
         {
-            Throw(7);
+            fs.Seek(crcBytes, SeekOrigin.Current);
+        }
+        else if (crcBytes != 0)
+        {
+            using var scratch = pool.Take(Math.Min(crcBytes, 65536));
+            while (crcBytes > 0)
+            {
+                var size = Math.Min(scratch.Length, crcBytes);
+                await ReadFullyAsync(scratch, size, 7);
+                crcBytes -= size;
+            }
         }
 
         // Read offset table.
-        using var offsetTableBuffer = pool.Take((int)objectCount * 4);
-        read = await fs.ReadAsync(offsetTableBuffer, 0, offsetTableBuffer.Length, ct);
-        if (read != offsetTableBuffer.Length)
-        {
-            Throw(8);
-        }
+        var offsets = new byte[count * 4];
+        await ReadFullyAsync(offsets, offsets.Length, 8);
 
-        var dict = new Dictionary<Hash, ObjectEntry>((int)objectCount);
-        var largeOffsetOffset = new List<KeyValuePair<int, uint>>();
-
-        for (var index = 0; index < objectCount; index++)
+        // Read large offset table. The high bit marks a table index, not
+        // necessarily the next position in the order of the object IDs.
+        var largeCount = 0;
+        uint largest = 0;
+        for (var i = 0; i < offsets.Length; i += 4)
         {
-            Utilities.MakeBigEndian(offsetTableBuffer, index * 4, 4);
-            var offset = BitConverter.ToUInt32(offsetTableBuffer, index * 4);
-            if (offset >= 0x80000000U)
+            if (offsets[i] >= 0x80)
             {
-                offset &= 0x7fffffffU;
-                largeOffsetOffset.Add(new(index, offset));
-            }
-            else
-            {
-                Utilities.MakeBigEndian(crc32TableBuffer, index * 4, 4);
-                var crc32 = BitConverter.ToUInt32(crc32TableBuffer, index * 4);
-                dict[sha1List[index]] = new(offset, crc32);
+                largeCount++;
+                largest = Math.Max(largest, UInt32(offsets, i) & 0x7fffffffU);
             }
         }
-
-        // Read large offset table.
-        if (largeOffsetOffset.Count >= 1)
-        {
-            using var largeOffsetTableBuffer = pool.Take(largeOffsetOffset.Count * 8);
-            read = await fs.ReadAsync(largeOffsetTableBuffer, 0, largeOffsetTableBuffer.Length, ct);
-            if (read != largeOffsetTableBuffer.Length)
-            {
-                Throw(9);
-            }
-
-            for (var index = 0; index < largeOffsetOffset.Count; index++)
-            {
-                Utilities.MakeBigEndian(largeOffsetTableBuffer, index * 8, 8);
-            }
-
-            foreach (var entry in largeOffsetOffset)
-            {
-                if (entry.Value >= largeOffsetOffset.Count)
-                {
-                    Throw(10);
-                }
-
-                var offset = BitConverter.ToUInt64(largeOffsetTableBuffer, (int)entry.Value * 8);
-
-                Utilities.MakeBigEndian(crc32TableBuffer, entry.Key * 4, 4);
-                var crc32 = BitConverter.ToUInt32(crc32TableBuffer, entry.Key * 4);
-
-                dict[sha1List[entry.Key]] = new(offset, crc32);
-            }
-        }
-
-        return dict;
+        if (largeCount > int.MaxValue / 8 ||
+            (fs.CanSeek && fs.Length - fs.Position < (long)largeCount * 8 + 2 * Hash.Size))
+            Throw(9);
+        if (largeCount != 0 && largest >= largeCount)
+            Throw(10);
+        var largeOffsets = new byte[largeCount * 8];
+        await ReadFullyAsync(largeOffsets, largeOffsets.Length, 9);
+        return new PackIndex(bounds, ids, offsets, largeOffsets);
     }
 }

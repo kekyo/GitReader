@@ -206,10 +206,10 @@ internal sealed class ObjectAccessor : IDisposable
     private sealed class IndexEntry
     {
         public readonly string PackPath;
-        public readonly Dictionary<Hash, ObjectEntry> ObjectEntries;
+        public readonly PackIndex ObjectEntries;
 
         public IndexEntry(
-            string packPath, Dictionary<Hash, ObjectEntry> entries)
+            string packPath, PackIndex entries)
         {
             this.PackPath = packPath;
             this.ObjectEntries = entries;
@@ -643,11 +643,11 @@ internal sealed class ObjectAccessor : IDisposable
                 string? missing = null;
                 foreach (var entry in entries!)
                 {
-                    if (!entry.ObjectEntries.TryGetValue(hash, out var obj))
+                    if (!entry.ObjectEntries.TryGetValue(hash, out var offset))
                     {
                         continue;
                     }
-                    if (obj.Offset > long.MaxValue)
+                    if (offset > long.MaxValue)
                     {
                         throw new InvalidDataException(
                             $"Could not parse the object. Hash={hash}, File={entry.PackPath}, Step=1");
@@ -657,7 +657,7 @@ internal sealed class ObjectAccessor : IDisposable
                         missing = entry.PackPath;
                         continue;
                     }
-                    return new PackLocation(entry.PackPath, obj.Offset);
+                    return new PackLocation(entry.PackPath, offset);
                 }
                 if (missing == null && reload)
                 {
