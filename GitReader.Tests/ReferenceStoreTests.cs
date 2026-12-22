@@ -20,6 +20,18 @@ namespace GitReader;
 public sealed class ReferenceStoreTests
 {
     [Test]
+    public void ReadInitialWorktreeReflogWithoutMessage()
+    {
+        // When adding a worktree, Git may omit both the tab and the message.
+        var hash = "1f2b9e5643abce514a6252bb93592f845d27e234";
+        var line = $"{new string('0', 40)} {hash} Test <test@example.com> 1749052923 +0900";
+        Assert.That(PrimitiveReflogEntry.TryParse(line, out var entry), Is.True);
+        Assert.That(entry.Message, Is.Empty);
+        Assert.That(entry.Current.ToString(), Is.EqualTo(hash));
+        Assert.That(PrimitiveReflogEntry.TryParse("truncated", out _), Is.False);
+    }
+
+    [Test]
     public async Task ReadSharedAndPrivateReferencesFromLinkedWorktree()
     {
         var path = Path.GetFullPath(RepositoryTestsSetUp.GetBasePath(Guid.NewGuid().ToString("N")));

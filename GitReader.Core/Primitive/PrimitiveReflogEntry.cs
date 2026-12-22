@@ -106,34 +106,35 @@ public readonly struct PrimitiveReflogEntry :
             return false;
         }
 
-        var columns = line.Split('\t');
-        if (columns.Length < 2)
+        var hashLength = Hash.Size * 2;
+        var signature = (hashLength + 1) * 2;
+        var tab = line.IndexOf('\t');
+        var end = tab < 0 ? line.Length : tab;
+        if (end <= signature || line[hashLength] != ' ' || line[signature - 1] != ' ')
         {
             reflogEntry = default;
             return false;
         }
 
-        const int hashLength = 40;
-
-        if (!Hash.TryParse(columns[0].Substring(0, hashLength), out var old))
+        if (!Hash.TryParse(line.Substring(0, hashLength), out var old))
         {
             reflogEntry = default;
             return false;
         }
 
-        if (!Hash.TryParse(columns[0].Substring(hashLength + 1, hashLength), out var current))
+        if (!Hash.TryParse(line.Substring(hashLength + 1, hashLength), out var current))
         {
             reflogEntry = default;
             return false;
         }
 
-        if (!Signature.TryParse(columns[0].Substring((hashLength + 1) * 2), out var committer))
+        if (!Signature.TryParse(line.Substring(signature, end - signature), out var committer))
         {
             reflogEntry = default;
             return false;
         }
 
-        var message = columns[1].Trim();
+        var message = tab < 0 ? string.Empty : line.Substring(tab + 1).Trim();
 
         reflogEntry = new(old, current, committer, message);
         return true;
