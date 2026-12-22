@@ -1,5 +1,6 @@
 #!/bin/bash
 # test-performance.sh [REPOSITORY [MODE [SAMPLES [WARMUPS [CONCURRENCY [TAG]]]]]]
+# test-performance.sh REPOSITORY profile SAMPLES WARMUPS CONCURRENCY TAG COMMITS FILE
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 path=${1:-"$here/git"}
@@ -11,5 +12,10 @@ if (( $# < 2 )); then
 else
     shift
     echo "$(git --version) SDK=$(dotnet --version) HEAD=$(git -C "$path" rev-parse HEAD) args=$*" >&2
-    dotnet "$here/Benchmark/bin/Release/net10.0/Benchmark.dll" --tags "$path" "$@"
+    if [[ $1 == profile ]]; then
+        shift
+        dotnet "$here/Benchmark/bin/Release/net10.0/Benchmark.dll" --profile "$path" "$@"
+    else
+        dotnet "$here/Benchmark/bin/Release/net10.0/Benchmark.dll" --tags "$path" "$@"
+    fi
 fi

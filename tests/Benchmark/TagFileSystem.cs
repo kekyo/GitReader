@@ -15,12 +15,14 @@ internal sealed class TagFileSystem : IFileSystem
 {
     private readonly StandardFileSystem inner = new(65536);
     internal int IndexLists, IndexOpens, PackOpens, LooseOpens, Live;
+    internal int Opens, Lists, Exists;
     internal int DeltaReads, DeltaHeaders;
     internal long Bytes;
     internal Func<string, CancellationToken, Task>? BeforePackOpen;
 
     public async Task<Stream> OpenAsync(string path, bool isSeekable, CancellationToken ct)
     {
+        Interlocked.Increment(ref Opens);
         if (BeforePackOpen is { } before && path.EndsWith(".pack", StringComparison.Ordinal))
             await before(path, ct);
         var stream = await inner.OpenAsync(path, isSeekable, ct);
@@ -93,12 +95,17 @@ internal sealed class TagFileSystem : IFileSystem
 
     public Task<string[]> GetFilesAsync(string path, string match, CancellationToken ct)
     {
+        Interlocked.Increment(ref Lists);
         if (match == "*.idx")
             Interlocked.Increment(ref IndexLists);
         return inner.GetFilesAsync(path, match, ct);
     }
 
-    public Task<bool> IsFileExistsAsync(string path, CancellationToken ct) => inner.IsFileExistsAsync(path, ct);
+    public Task<bool> IsFileExistsAsync(string path, CancellationToken ct)
+    {
+        Interlocked.Increment(ref Exists);
+        return inner.IsFileExistsAsync(path, ct);
+    }
     public string Combine(params string[] paths) => inner.Combine(paths);
     public string GetDirectoryPath(string path) => inner.GetDirectoryPath(path);
     public string GetFullPath(string path) => inner.GetFullPath(path);
@@ -107,8 +114,16 @@ internal sealed class TagFileSystem : IFileSystem
     public string ResolveRelativePath(string basePath, string path) => inner.ResolveRelativePath(basePath, path);
     public string GetRelativePath(string basePath, string path) => inner.GetRelativePath(basePath, path);
     public string ToPosixPath(string path) => inner.ToPosixPath(path);
-    public Task<bool> IsDirectoryExistsAsync(string path, CancellationToken ct) => inner.IsDirectoryExistsAsync(path,ct);
-    public Task<string[]> GetDirectoryEntriesAsync(string path, CancellationToken ct) => inner.GetDirectoryEntriesAsync(path,ct);
+    public Task<bool> IsDirectoryExistsAsync(string path, CancellationToken ct)
+    {
+        Interlocked.Increment(ref Exists);
+        return inner.IsDirectoryExistsAsync(path, ct);
+    }
+    public Task<string[]> GetDirectoryEntriesAsync(string path, CancellationToken ct)
+    {
+        Interlocked.Increment(ref Lists);
+        return inner.GetDirectoryEntriesAsync(path, ct);
+    }
     public Task<TemporaryFileDescriptor> CreateTemporaryAsync(CancellationToken ct) => inner.CreateTemporaryAsync(ct);
 }
 #endif
