@@ -234,7 +234,7 @@ internal static class RepositoryAccessor
 
     //////////////////////////////////////////////////////////////////////////
 
-    private static ObjectAccessor GetObjectAccessor(
+    internal static ObjectAccessor GetObjectAccessor(
         Repository repository)
     {
         if (repository.objectAccessor == null)
@@ -251,14 +251,14 @@ internal static class RepositoryAccessor
         Hash hash,
         Func<ObjectTypes, bool> validateType,
         Action<string, string> gotLine,
-        CancellationToken ct)
+        CancellationToken ct, bool headerOnly = false)
 #else
     private static async Task<string?> ParseObjectBodyAsync(
         Repository repository,
         Hash hash,
         Func<ObjectTypes, bool> validateType,
         Action<string, string> gotLine,
-        CancellationToken ct)
+        CancellationToken ct, bool headerOnly = false)
 #endif
     {
         var accessor = GetObjectAccessor(repository);
@@ -275,6 +275,24 @@ internal static class RepositoryAccessor
             }
 
             var tr = new AsyncTextReader(streamResult.Stream);
+            if (headerOnly)
+            {
+                // Stop at the separator even when the annotation contains a large signature.
+                while (await tr.ReadLineAsync(ct) is { } header)
+                {
+                    if (header.Length == 0)
+                    {
+                        return string.Empty;
+                    }
+                    var separator = header.IndexOf(' ');
+                    if (separator <= 0)
+                    {
+                        throw new InvalidDataException($"Invalid tag header: {hash}");
+                    }
+                    gotLine(header.Substring(0, separator), header.Substring(separator + 1));
+                }
+                throw new InvalidDataException($"Incomplete tag header: {hash}");
+            }
             var body = await tr.ReadToEndAsync(ct);
 
             var start = 0;
@@ -387,13 +405,13 @@ internal static class RepositoryAccessor
         Repository repository,
         Hash hash,
         string name,
-        CancellationToken ct)
+        CancellationToken ct, bool includeAnnotation = true)
 #else
     public static async Task<PrimitiveTag?> ReadTagAsync(
         Repository repository,
         Hash hash,
         string name,
-        CancellationToken ct)
+        CancellationToken ct, bool includeAnnotation = true)
 #endif
     {
         var obj = default(Hash?);
@@ -427,19 +445,19 @@ internal static class RepositoryAccessor
                     case "tag":
                         tagName = operand;
                         break;
-                    case "tagger":
+                    case "tagger" when includeAnnotation:
                         tagger = Signature.Parse(operand);
                         break;
                 }
             },
-            ct) is not { } message)
+            ct, !includeAnnotation) is not { } message)
         {
             return directType is { } type ? new PrimitiveTag(hash, type, name, null, null) : null;
         }
 
         if (obj is { } o && objectType is { } ot && tagName is { } tn)
         {
-            return new(o, ot, tn, tagger, message);
+            return new(o, ot, tn, tagger, includeAnnotation ? message : null);
         }
         else
         {

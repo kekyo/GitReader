@@ -21,6 +21,36 @@ namespace GitReader.Internal;
 /// <summary>Verifies how successive tables affect public reference and history results.</summary>
 public sealed class ReftableHistoryTests
 {
+    /// <summary>A deletion must survive log-only and empty tables in a long stack.</summary>
+    [Test]
+    public async Task ManyLogTables()
+    {
+        var first = new ReftableFile();
+        first.AddBlock('r', Symbolic("HEAD", "refs/heads/main"),
+            Reference("refs/heads/main", 2), Reference("refs/heads/old", 1));
+        var removed = new ReftableFile { Min = 2, Max = 2 };
+        removed.AddBlock('r', [.. Key(System.Text.Encoding.ASCII.GetBytes("refs/heads/old"), 0), 0]);
+        var tables = Enumerable.Range(0, 128).Select(i =>
+        {
+            var min = (ulong)(3 + i * 16);
+            var file = new ReftableFile { Min = min, Max = min + 15 };
+            file.AddBlock('g', Enumerable.Range(0, 16).Reverse().Select(j =>
+                Log("HEAD", min + (ulong)j, 1, 2, $"message {i * 16 + j}")).ToArray());
+            return file;
+        });
+        var path = CreateRepository(new[] { first, removed }.Concat(tables).
+            Concat(new[] { new ReftableFile { Min = 2051, Max = 2051 } }).ToArray());
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        Assert.That(await primitive.GetBranchAllHeadReferenceAsync("old"), Is.Empty);
+        var head = (await primitive.GetCurrentHeadReferenceAsync())!.Value;
+        var messages = Enumerable.Range(0, 2048).Select(i => $"message {i}").ToArray();
+        Assert.That((await primitive.GetRelatedReflogsAsync(head)).Select(l => l.Message), Is.EqualTo(messages));
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        Assert.That(structured.Branches.Keys, Is.EquivalentTo(new[] { "main" }));
+        Assert.That((await structured.GetHeadReflogsAsync()).Select(l => l.Message),
+            Is.EqualTo(Enumerable.Reverse(messages)));
+    }
+
     /// <summary>Checks deletion, log replacement and ordering across several snapshots.</summary>
     /// <returns>The asynchronous test.</returns>
     [Test]

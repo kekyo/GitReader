@@ -7,6 +7,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
+using GitReader.Internal;
 using System;
 using System.ComponentModel;
 
@@ -19,7 +20,9 @@ public sealed class Tag :
     IEquatable<Tag>, IInternalCommitReference
 {
     private readonly WeakReference rwr;
-    internal Annotation? annotation;
+    internal readonly Tag? annotationSource;
+    internal volatile Annotation? annotation;
+    internal AsyncLock? annotationLock;
 
     /// <summary>
     /// The hash of the tag object itself (for annotated tags). Null for lightweight tags.
@@ -51,17 +54,17 @@ public sealed class Tag :
     /// <param name="type">The type of the object that this tag points to.</param>
     /// <param name="objectHash">The hash of the object that this tag points to.</param>
     /// <param name="name">The name of the tag.</param>
-    /// <param name="annotation">The annotation for annotated tags.</param>
+    /// <param name="annotationSource">The first reference to the same tag object, if any.</param>
     internal Tag(
         WeakReference rwr, Hash? tagHash, ObjectTypes type,
-        Hash objectHash, string name, Annotation? annotation)
+        Hash objectHash, string name, Tag? annotationSource = null)
     {
         this.rwr = rwr;
+        this.annotationSource = annotationSource;
         this.TagHash = tagHash;
         this.Type = type;
         this.ObjectHash = objectHash;
         this.Name = name;
-        this.annotation = annotation;
     }
 
     WeakReference IRepositoryReference.Repository =>
@@ -86,10 +89,7 @@ public sealed class Tag :
         this.TagHash.Equals(rhs.TagHash) &&
         this.Type.Equals(rhs.Type) &&
         this.ObjectHash.Equals(rhs.ObjectHash) &&
-        this.Name.Equals(rhs.Name) &&
-        this.annotation is { } la &&
-        rhs.annotation is { } ra &&
-        la.Equals(ra);
+        this.Name.Equals(rhs.Name);
 
     bool IEquatable<Tag>.Equals(Tag? rhs) =>
         this.Equals(rhs!);
@@ -114,7 +114,6 @@ public sealed class Tag :
             hashCode = (hashCode * 397) ^ this.Type.GetHashCode();
             hashCode = (hashCode * 397) ^ this.ObjectHash.GetHashCode();
             hashCode = (hashCode * 397) ^ this.Name.GetHashCode();
-            hashCode = (hashCode * 397) ^ this.annotation?.GetHashCode() ?? 0;
             return hashCode;
         }
     }

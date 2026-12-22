@@ -184,6 +184,12 @@ EOF
     checkpoint recreate-stash
 }
 
+if [[ ${1:-} == --extended ]]; then
+    # The scale and migration checks are opt-in, outside the normal CI run.
+    source "$(dirname "$0")/extended.sh"
+    exit 0
+fi
+
 for hash in sha1 sha256; do
     for storage in files reftable; do
         step=0

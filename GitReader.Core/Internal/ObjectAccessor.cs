@@ -12,7 +12,6 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -53,7 +52,7 @@ internal sealed class ObjectAccessor : IDisposable
     private readonly string objectsBasePath;
     private readonly string packedBasePath;
     private readonly AsyncLock locker = new();
-    private readonly Dictionary<string, IndexEntry> indexCache = new();
+    private volatile IndexEntry[]? indexCache;
     private readonly LinkedList<ObjectStreamCacheHolder> streamLRUCache = new();
     private readonly Timer streamLRUCacheExhaustTimer;
 #if DEBUG
@@ -87,7 +86,7 @@ internal sealed class ObjectAccessor : IDisposable
     {
         using var _ = this.locker.Lock();
 
-        this.indexCache.Clear();
+        this.indexCache = null;
 
         lock (this.streamLRUCache)
         {
@@ -117,10 +116,10 @@ internal sealed class ObjectAccessor : IDisposable
 
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
     private async ValueTask<ObjectStreamResult?> OpenFromObjectFileAsync(
-        string objectPath, Hash hash, CancellationToken ct)
+        string objectPath, Hash hash, CancellationToken ct, bool headerOnly = false)
 #else
     private async Task<ObjectStreamResult?> OpenFromObjectFileAsync(
-        string objectPath, Hash hash, CancellationToken ct)
+        string objectPath, Hash hash, CancellationToken ct, bool headerOnly = false)
 #endif
     {
         void Throw(int step) =>
@@ -132,17 +131,22 @@ internal sealed class ObjectAccessor : IDisposable
         try
         {
             var zlibStream = await ZLibStream.CreateAsync(fs, this.pool, ct);
+            fs = zlibStream;
 
-            using var preloadBuffer = this.pool.Take(preloadBufferSize);
-            var read = await zlibStream.ReadAsync(
-                preloadBuffer, 0, preloadBuffer.Length, ct);
+            using var preloadBuffer = this.pool.Take(headerOnly ? 32 : preloadBufferSize);
+            var read = 0;
 
             var preloadIndex = 0;
             while (true)
             {
                 if (preloadIndex >= read)
                 {
-                    Throw(1);
+                    var count = await zlibStream.ReadAsync(preloadBuffer, read, preloadBuffer.Length - read, ct);
+                    if (count == 0)
+                    {
+                        Throw(1);
+                    }
+                    read += count;
                 }
 
                 if (preloadBuffer[preloadIndex] == 0x00)
@@ -201,41 +205,42 @@ internal sealed class ObjectAccessor : IDisposable
 
     private sealed class IndexEntry
     {
-        public readonly string BaseFileName;
+        public readonly string PackPath;
         public readonly Dictionary<Hash, ObjectEntry> ObjectEntries;
 
         public IndexEntry(
-            string baseFileName, Dictionary<Hash, ObjectEntry> entries)
+            string packPath, Dictionary<Hash, ObjectEntry> entries)
         {
-            this.BaseFileName = baseFileName;
+            this.PackPath = packPath;
             this.ObjectEntries = entries;
         }
     }
 
-    private async Task<IndexEntry> GetOrCacheIndexEntryAsync(
-        string indexFileRelativePath, CancellationToken ct)
+    private async Task<IndexEntry[]> LoadIndexesAsync(
+        IndexEntry[]? previous, CancellationToken ct)
     {
         using var _ = await this.locker.LockAsync(ct);
-
-        if (this.indexCache.TryGetValue(indexFileRelativePath, out var cachedEntry))
+        ct.ThrowIfCancellationRequested();
+        // Another reader may have refreshed the snapshot while we were waiting.
+        if (this.indexCache is { } current && current != previous)
         {
-            return cachedEntry;
+            return current;
         }
 
-        var dict = await IndexReader.ReadIndexAsync(
-            this.fileSystem.Combine(this.packedBasePath, indexFileRelativePath),
-            this.fileSystem,
-            this.pool,
-            ct);
-        cachedEntry = new(
-            this.fileSystem.Combine(
-                this.fileSystem.GetDirectoryPath(indexFileRelativePath),
-                Path.GetFileNameWithoutExtension(indexFileRelativePath)),
-            dict);
-
-        this.indexCache[indexFileRelativePath] = cachedEntry;
-
-        return cachedEntry;
+        // Git can use any matching pack/index basename, not only the default pack-* prefix.
+        var files = await this.fileSystem.GetFilesAsync(this.packedBasePath, "*.idx", ct);
+        var entries = new IndexEntry[files.Length];
+        for (var i = 0; i < files.Length; i++)
+        {
+            var file = files[i];
+            var pack = file.Substring(0, file.Length - 4) + ".pack";
+            var cached = previous == null ? null : Array.Find(previous, e => e.PackPath == pack);
+            entries[i] = cached ?? new IndexEntry(pack,
+                await IndexReader.ReadIndexAsync(file, this.fileSystem, this.pool, ct));
+        }
+        // Only publish a complete snapshot. A failed or canceled load can be retried.
+        ct.ThrowIfCancellationRequested();
+        return this.indexCache = entries;
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -610,48 +615,152 @@ internal sealed class ObjectAccessor : IDisposable
         }
     }
 
+    private readonly struct PackLocation(string path, ulong offset)
+    {
+        public readonly string Path = path;
+        public readonly ulong Offset = offset;
+    }
+
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
-    private async ValueTask<ObjectStreamResult?> OpenFromPackedAsync(
-        Hash hash, bool disableCaching, CancellationToken ct)
+    private async ValueTask<PackLocation?> FindPackedAsync(
+        Hash hash, CancellationToken ct, bool refresh = false)
 #else
-    private async Task<ObjectStreamResult?> OpenFromPackedAsync(
-        Hash hash, bool disableCaching, CancellationToken ct)
+    private async Task<PackLocation?> FindPackedAsync(
+        Hash hash, CancellationToken ct, bool refresh = false)
 #endif
     {
-        // Git can use any matching pack/index basename, not only the default pack-* prefix.
-        var files = await this.fileSystem.GetFilesAsync(this.packedBasePath, "*.idx", ct);
-        var entries = await this.concurrentScope.WhenAll(ct,
-            files.Select(indexFilePath =>
-                this.GetOrCacheIndexEntryAsync(indexFilePath.Substring(this.packedBasePath.Length + 1), ct)));
-
-        if (entries.Select(indexEntry =>
-            indexEntry.ObjectEntries.TryGetValue(hash, out var objectEntry) ?
-            new { indexEntry.BaseFileName, ObjectEntry = objectEntry } : null).
-            FirstOrDefault(entry => entry != null) is not { } entry)
+        var entries = this.indexCache;
+        for (var attempt = 0; ; attempt++)
         {
-            return null;
+            ct.ThrowIfCancellationRequested();
+            var reload = entries == null || attempt != 0 || refresh;
+            try
+            {
+                if (reload)
+                {
+                    entries = await this.LoadIndexesAsync(entries, ct);
+                }
+                string? missing = null;
+                foreach (var entry in entries!)
+                {
+                    if (!entry.ObjectEntries.TryGetValue(hash, out var obj))
+                    {
+                        continue;
+                    }
+                    if (obj.Offset > long.MaxValue)
+                    {
+                        throw new InvalidDataException(
+                            $"Could not parse the object. Hash={hash}, File={entry.PackPath}, Step=1");
+                    }
+                    if (!await this.fileSystem.IsFileExistsAsync(entry.PackPath, ct))
+                    {
+                        missing = entry.PackPath;
+                        continue;
+                    }
+                    return new PackLocation(entry.PackPath, obj.Offset);
+                }
+                if (missing == null && reload)
+                {
+                    return null;
+                }
+                if (attempt != 0)
+                {
+                    throw new InvalidDataException($"Missing pack: {missing} ({hash})");
+                }
+            }
+            catch (FileNotFoundException) when (attempt == 0)
+            {
+                // Repack may remove an index between discovery and opening.
+            }
         }
+    }
 
-        var packedFilePath = this.fileSystem.Combine(
-            this.packedBasePath,
-            entry.BaseFileName + ".pack");
+    private string GetObjectPath(Hash hash) =>
+        this.fileSystem.Combine(
+            this.objectsBasePath,
+            BitConverter.ToString(hash.HashCode, 0, 1).ToLowerInvariant(),
+            BitConverter.ToString(hash.HashCode, 1).Replace("-", string.Empty).ToLowerInvariant());
 
-        void Throw(int step) =>
-            throw new InvalidDataException(
-                $"Could not parse the object. Hash={hash}, File={packedFilePath}, Step={step}");
-
-        if (entry.ObjectEntry.Offset > long.MaxValue)
+    // A delta has the same type as its base. Follow headers iteratively so that
+    // a deep chain needs neither the expanded contents nor a stream per level.
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+    public async ValueTask<ObjectTypes?> GetObjectTypeAsync(Hash hash, CancellationToken ct)
+#else
+    public async Task<ObjectTypes?> GetObjectTypeAsync(Hash hash, CancellationToken ct)
+#endif
+    {
+        HashSet<Hash>? seen = null;
+        using var header = this.pool.Take(32); // size varint plus a 20-byte base ID
+        while (true)
         {
-            Throw(1);
-        }
+            ct.ThrowIfCancellationRequested();
+            var path = this.GetObjectPath(hash);
+            if (await this.fileSystem.IsFileExistsAsync(path, ct))
+            {
+                using var loose = await this.OpenFromObjectFileAsync(path, hash, ct, true);
+                return loose?.Type;
+            }
+            if (await this.FindPackedAsync(hash, ct) is not { } entry)
+            {
+                return seen == null ? null :
+                    throw new InvalidDataException($"Missing delta base: {hash}");
+            }
 
-        if (!await this.fileSystem.IsFileExistsAsync(packedFilePath, ct))
-        {
-            Throw(2);
+            Stream opened;
+            try
+            {
+                opened = await this.fileStreamCache.OpenAsync(entry.Path, ct);
+            }
+            catch (FileNotFoundException)
+            {
+                // Repack replaced the file between the existence check and open.
+                entry = await this.FindPackedAsync(hash, ct, true) ??
+                    throw new InvalidDataException($"Missing packed object: {hash}");
+                opened = await this.fileStreamCache.OpenAsync(entry.Path, ct);
+            }
+            using var stream = opened;
+            var offset = entry.Offset;
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                stream.Seek((long)offset, SeekOrigin.Begin);
+                int read = 0;
+                while (read < header.Length)
+                {
+                    var n = await stream.ReadAsync(header, read, header.Length - read, ct);
+                    if (n == 0) break;
+                    read += n;
+                }
+                var i = 0;
+                if (!TryGetVariableSize(header, read, ref i, out var size, 4) || size > long.MaxValue)
+                {
+                    throw new InvalidDataException($"Invalid pack header: {hash}");
+                }
+                var type = (RawObjectTypes)((header[0] >> 4) & 7);
+                if (type is >= RawObjectTypes.Commit and <= RawObjectTypes.Tag)
+                {
+                    return (ObjectTypes)type;
+                }
+                if (type == RawObjectTypes.OffsetDelta &&
+                    TryGetVariableOffset(header, read, ref i, out var distance) &&
+                    distance > 0 && distance <= offset && offset - distance >= 12)
+                {
+                    offset -= distance;
+                    continue;
+                }
+                if (type != RawObjectTypes.ReferenceDelta || read - i < 20)
+                {
+                    throw new InvalidDataException($"Invalid delta header: {hash}");
+                }
+                seen ??= new();
+                if (!seen.Add(hash))
+                {
+                    throw new InvalidDataException($"Circular delta reference: {hash}");
+                }
+                hash = new Hash(header, i);
+                break;
+            }
         }
-
-        return await this.OpenFromPackedFileAsync(
-            packedFilePath, entry.ObjectEntry.Offset, disableCaching, ct);
     }
 
     //////////////////////////////////////////////////////////////////////////
@@ -664,18 +773,26 @@ internal sealed class ObjectAccessor : IDisposable
         Hash hash, bool disableCaching, CancellationToken ct)
 #endif
     {
-        var objectPath = this.fileSystem.Combine(
-            this.objectsBasePath,
-            BitConverter.ToString(hash.HashCode, 0, 1).ToLowerInvariant(),
-            BitConverter.ToString(hash.HashCode, 1).Replace("-", string.Empty).ToLowerInvariant());
+        var objectPath = this.GetObjectPath(hash);
 
         if (await this.fileSystem.IsFileExistsAsync(objectPath, ct))
         {
             return await this.OpenFromObjectFileAsync(objectPath, hash, ct);
         }
-        else
+        for (var attempt = 0; ; attempt++)
         {
-            return await this.OpenFromPackedAsync(hash, disableCaching, ct);
+            if (await this.FindPackedAsync(hash, ct, attempt != 0) is not { } entry)
+            {
+                return null;
+            }
+            try
+            {
+                return await this.OpenFromPackedFileAsync(entry.Path, entry.Offset, disableCaching, ct);
+            }
+            catch (FileNotFoundException) when (attempt == 0)
+            {
+                // A pack may also disappear after a successful index lookup.
+            }
         }
     }
 }

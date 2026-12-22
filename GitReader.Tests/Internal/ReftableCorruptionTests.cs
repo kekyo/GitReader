@@ -27,6 +27,72 @@ public sealed class ReftableCorruptionTests
             await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(), default));
     }
 
+    /// <summary>Keep the footer checksum valid while violating a record or block boundary.</summary>
+    [TestCase("duplicate")]
+    [TestCase("reverse")]
+    [TestCase("reverse-blocks")]
+    [TestCase("log-order")]
+    [TestCase("log-blocks")]
+    [TestCase("index-interior")]
+    [TestCase("index-cut")]
+    [TestCase("index-type")]
+    [TestCase("index-order")]
+    [TestCase("index-key")]
+    [TestCase("object-cut")]
+    [TestCase("object-interior")]
+    [TestCase("object-length")]
+    [TestCase("object-too-long")]
+    [TestCase("reference-cut")]
+    public void InvalidRecordSequence(string error)
+    {
+        var file = new ReftableFile { Max = 2 };
+        var a = Reference("refs/heads/a", 1);
+        var b = Reference("refs/heads/b", 2);
+        var name = Encoding.ASCII.GetBytes("refs/heads/a");
+        switch (error)
+        {
+            case "duplicate": file.AddBlock('r', a, a); break;
+            case "reverse": file.AddBlock('r', b, a); break;
+            case "reverse-blocks": file.AddBlock('r', b); file.AddBlock('r', a); break;
+            case "log-order":
+                file.AddBlock('g', Log("HEAD", 1, 0, 1, "first"), Log("HEAD", 2, 1, 2, "second"));
+                break;
+            case "log-blocks":
+                file.AddBlock('g', Log("HEAD", 1, 0, 1, "first"));
+                file.AddBlock('g', Log("HEAD", 2, 1, 2, "second"));
+                break;
+            case "reference-cut":
+                file.AddBlock('r', a.Take(a.Length - 1).ToArray());
+                file.AddBlock('r', b);
+                break;
+            case "index-order":
+                file.AddBlock('r', a);
+                var second = file.AddBlock('r', b);
+                file.Sections[0] = file.AddBlock('i',
+                    [.. Key(Encoding.ASCII.GetBytes("refs/heads/b"), 0), .. Varint(second)],
+                    [.. Key(name, 0), 0]);
+                break;
+            case "index-key":
+                file.AddBlock('r', b);
+                file.Sections[0] = file.AddBlock('i', [.. Key(name, 0), 0]);
+                break;
+            case "index-interior":
+            case "index-cut":
+            case "index-type":
+                file.AddBlock('r', a);
+                file.Sections[0] = file.AddBlock('i', [.. Key(name, error == "index-type" ? 1 : 0),
+                    (byte)(error == "index-cut" ? 128 : error == "index-interior" ? 28 : 0)]);
+                break;
+            default:
+                file.AddBlock('r', a);
+                var start = file.AddBlock('o', [.. Key([1, 1], error == "object-cut" ? 2 : 1),
+                    (byte)(error == "object-interior" ? 1 : 0)]);
+                file.Sections[1] = start << 5 | (error == "object-length" ? 3UL : error == "object-too-long" ? 21UL : 2UL);
+                break;
+        }
+        Reject(file.Build());
+    }
+
     /// <summary>Checks invalid header limits, block lengths and restart tables.</summary>
     /// <param name="error">The single field to corrupt.</param>
     [TestCase("header-copy")]

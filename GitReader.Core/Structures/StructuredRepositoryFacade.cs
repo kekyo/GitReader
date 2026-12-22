@@ -12,6 +12,7 @@ using GitReader.Internal;
 using GitReader.IO;
 using GitReader.Primitive;
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -101,24 +102,45 @@ internal static class StructuredRepositoryFacade
         var tagReferences = await RepositoryAccessor.ReadTagReferencesAsync(
             repository, ct);
 
-        var tags = await repository.concurrentScope.WhenAll(ct,
-            tagReferences.Select(async tagReference =>
+        // Share only the type and final ID by peeled target. A tag's name
+        // belongs to its ref and its annotation belongs to its outer object.
+        var targets = new Dictionary<Hash, int>(tagReferences.Length);
+        var unique = new List<PrimitiveTagReference>();
+        foreach (var reference in tagReferences)
+        {
+            var key = reference.CommitHash ?? reference.ObjectOrCommitHash;
+            if (!targets.ContainsKey(key))
             {
-                var primitiveTag = await PrimitiveRepositoryFacade.GetTagAsync(repository, tagReference, ct);
-                
-                // TagHash is the hash of the tag object itself (for annotated tags), or null for lightweight tags
-                var tagHash = primitiveTag.Hash.Equals(tagReference.ObjectOrCommitHash) ?
-                    (Hash?)null : tagReference.ObjectOrCommitHash;
-                
-                return new Tag(rwr, tagHash,
-                    primitiveTag.Type, primitiveTag.Hash, primitiveTag.Name,
-                    primitiveTag.Message != null ? new Annotation(primitiveTag.Tagger, primitiveTag.Message) : null);
-            }));
+                targets.Add(key, unique.Count);
+                unique.Add(reference);
+            }
+        }
+        var resolved = await repository.concurrentScope.WhenAll(ct,
+            unique.Select(async reference => await PrimitiveRepositoryFacade.GetTagAsync(
+                repository, reference, ct, includeAnnotation: false)));
 
-        return tags.
-            Where(tag => tag != null).
-            DistinctBy(tag => tag.Name).
-            ToDictionary(tag => tag.Name);
+        var tags = new Dictionary<string, Tag>(tagReferences.Length);
+        var annotations = new Dictionary<Hash, Tag>();
+        foreach (var reference in tagReferences)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (tags.ContainsKey(reference.Name))
+            {
+                continue;
+            }
+            var outer = reference.ObjectOrCommitHash;
+            var target = resolved[targets[reference.CommitHash ?? outer]];
+            // TagHash is the hash of the tag object itself (for annotated tags), or null for lightweight tags
+            var tagHash = target.Hash.Equals(outer) ? (Hash?)null : outer;
+            annotations.TryGetValue(outer, out var source);
+            var tag = new Tag(rwr, tagHash, target.Type, target.Hash, reference.Name, source);
+            tags.Add(reference.Name, tag);
+            if (tagHash.HasValue && source == null)
+            {
+                annotations.Add(outer, tag);
+            }
+        }
+        return tags;
     }
 
     private static async Task<Stash[]> GetStructuredStashesAsync(
@@ -220,7 +242,8 @@ internal static class StructuredRepositoryFacade
 
         var commit = await RepositoryAccessor.ReadCommitAsync(
             repository, commitReference.Hash, ct);
-        return new(rwr, commit!.Value);
+        return new(rwr, commit ?? throw new InvalidDataException(
+            $"Missing commit: {commitReference.Hash}"));
     }
 
     public static async Task<Commit> GetCommitAsync(
@@ -239,25 +262,34 @@ internal static class StructuredRepositoryFacade
         Tag tag,
         CancellationToken ct)
     {
-        if (tag.annotation is not { } annotation)
+        tag = tag.annotationSource ?? tag;
+        if (tag.annotation is { } cached)
         {
-            if (tag.TagHash is { } tagHash)
-            {
-                var (repository, _) = GetRelatedRepository(tag);
-
-                var t = await RepositoryAccessor.ReadTagAsync(
-                    repository, tagHash, tag.Name, ct);
-
-                annotation = new(t!.Value.Tagger, t!.Value.Message);
-                Interlocked.CompareExchange(ref tag.annotation, annotation, null);
-            }
-            else
-            {
-                throw new InvalidOperationException(
-                    $"Tag {tag.Name} does not have annotation.");
-            }
+            return cached;
         }
-        return annotation;
+        if (tag.TagHash is not { } tagHash)
+        {
+            throw new InvalidOperationException($"Tag {tag.Name} does not have annotation.");
+        }
+        ct.ThrowIfCancellationRequested();
+        var gate = tag.annotationLock;
+        if (gate == null)
+        {
+            gate = new AsyncLock();
+            gate = Interlocked.CompareExchange(ref tag.annotationLock, gate, null) ?? gate;
+        }
+        using var _ = await gate.LockAsync(ct);
+        if (tag.annotation is { } loaded)
+        {
+            return loaded;
+        }
+        var repository = GetRelatedRepository(tag).Repository;
+        var t = await RepositoryAccessor.ReadTagAsync(repository, tagHash, tag.Name, ct);
+        if (t is not { } value || value.Message == null)
+        {
+            throw new InvalidDataException($"Missing tag object: {tagHash} ({tag.Name})");
+        }
+        return tag.annotation = new Annotation(value.Tagger, value.Message);
     }
 
     public static async Task<Commit?> GetPrimaryParentAsync(
@@ -310,9 +342,7 @@ internal static class StructuredRepositoryFacade
     {
         var (repository, _) = GetRelatedRepository(commit);
 
-        return repository.Tags.Values.
-            Collect(tag => (tag.ObjectHash is { } oh && oh.Equals(commit.Hash)) ? tag : null).
-            ToArray();
+        return repository.TagsByCommit[commit.Hash].ToArray();
     }
 
     public static async Task<TreeRoot> GetTreeAsync(

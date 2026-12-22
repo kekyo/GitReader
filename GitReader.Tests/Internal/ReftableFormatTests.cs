@@ -129,6 +129,31 @@ public sealed class ReftableFormatTests
         Assert.That(stack.References["refs/heads/5"].Hash, Is.EqualTo(new Hash(Oid(6))));
     }
 
+    /// <summary>Index keys start over at each level. The footer addresses the root.</summary>
+    [Test]
+    public async Task MultipleIndexLevels()
+    {
+        var file = new ReftableFile { BlockSize = 96 };
+        byte[] Index(int n, ulong target) =>
+            [.. Key(Encoding.ASCII.GetBytes($"refs/heads/{n}"), 0), .. Varint(target)];
+        var entries = new byte[4][];
+        for (var i = 0; i < entries.Length; i++)
+        {
+            entries[i] = Index(i, file.AddBlock('r', Reference($"refs/heads/{i}", (byte)(i + 1))));
+            file.Pad();
+        }
+        var left = file.AddBlock('i', entries[0], entries[1]);
+        file.Pad();
+        var right = file.AddBlock('i', entries[2], entries[3]);
+        file.Pad();
+        file.Sections[0] = file.AddBlock('i', Index(1, left), Index(3, right));
+        var stack = new ReftableStack();
+        using var stream = new ShortReadStream(file.Build());
+        await ReftableReader.ReadAsync(stream, new BufferPool(), stack, default);
+        Assert.That(stack.References.Count, Is.EqualTo(4));
+        Assert.That(stack.References["refs/heads/3"].Hash, Is.EqualTo(new Hash(Oid(4))));
+    }
+
     /// <summary>Checks biased base-128 transitions and the largest update delta.</summary>
     /// <param name="hex">Encoded bytes from the reftable integer format.</param>
     /// <param name="maximum">Largest update allowed by this header.</param>

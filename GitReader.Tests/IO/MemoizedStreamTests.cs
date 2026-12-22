@@ -9,8 +9,10 @@
 
 using GitReader.Internal;
 using NUnit.Framework;
+using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 using Assert = NUnit.Framework.Legacy.ClassicAssert;
@@ -20,6 +22,46 @@ namespace GitReader.IO;
 public sealed class MemoizedStreamTests
 {
     private readonly BufferPool pool = new();
+
+    private sealed class BrokenCopy(CancellationTokenSource? cancellation) : MemoryStream
+    {
+        public override Task CopyToAsync(Stream destination, int bufferSize, CancellationToken ct)
+        {
+            destination.WriteByte(1);
+            cancellation?.Cancel();
+            ct.ThrowIfCancellationRequested();
+            throw new IOException("Incomplete delta");
+        }
+    }
+
+    /// <summary>Completing a copy releases the source without invalidating other readers.</summary>
+    [Test]
+    public async Task DetachedCopyReleasesLastReader()
+    {
+        using var parent = new MemoryStream(new byte[] { 1, 2 });
+        using var shared = new WrappedStream(parent);
+        using var copy = await MemoizedStream.CreateAsync(
+            shared.Clone(), -1, pool, new StandardFileSystem(65536), default);
+
+        Assert.AreEqual(1, shared.ReadByte());
+        shared.Dispose();
+        Assert.IsFalse(parent.CanRead);
+        Assert.AreEqual(1, copy.ReadByte());
+        Assert.AreEqual(2, copy.ReadByte());
+    }
+
+    /// <summary>Interrupted copies must also release their source.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public void FailedCopyReleasesSource(bool cancel)
+    {
+        using var cts = new CancellationTokenSource();
+        using var parent = new BrokenCopy(cancel ? cts : null);
+        NUnit.Framework.Assert.CatchAsync(cancel ? typeof(OperationCanceledException) : typeof(IOException),
+            async () => { using var _ = await MemoizedStream.CreateAsync(
+                parent, -1, pool, new StandardFileSystem(65536), cts.Token); });
+        Assert.IsFalse(parent.CanRead);
+    }
 
     [Test]
     public void MemoizedStream1()

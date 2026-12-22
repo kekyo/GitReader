@@ -330,10 +330,14 @@ internal sealed class MemoizedStream : Stream
         }
         else if (parentLength < 0)
         {
-            var ms = new MemoryStream();
-            await parent.CopyToAsync(ms, 65536, pool, ct);
-            ms.Position = 0;
-            return new(ms, ms.Length, null, ms, pool);
+            // A complete copy no longer needs the delta stream or its base object.
+            using (parent)
+            {
+                var ms = new MemoryStream();
+                await parent.CopyToAsync(ms, 65536, pool, ct);
+                ms.Position = 0;
+                return new(ms, ms.Length, null, ms, pool);
+            }
         }
         else
         {

@@ -8,6 +8,7 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Threading;
@@ -82,8 +83,9 @@ internal static class ReftableReader
     private static async Task<int> ReadLogAsync(
 #endif
         Stream stream, BufferPool pool, ReftableStack stack,
-        int start, int length, long end, CancellationToken ct)
+        ReftableBlock.Section section, int start, int length, long end, CancellationToken ct)
     {
+        var position = stream.Position - start;
         // block_len describes the uncompressed block. Reserve room for zlib
         // overhead when the input is incompressible.
         var count = (int)Math.Min(end - stream.Position, length + (length >> 3) + 64);
@@ -130,7 +132,9 @@ internal static class ReftableReader
         {
             throw new InvalidDataException("Invalid reftable log checksum.");
         }
-        new ReftableBlock(output, start, length).ReadLogs(stack, ct);
+        var block = new ReftableBlock(output, start, length, section.Previous);
+        block.ReadLogs(stack, ct);
+        section.Add(position, block);
         return consumed + 4;
     }
 
@@ -205,7 +209,8 @@ internal static class ReftableReader
         var objectIndex = Position(2);
         var logs = Position(3);
         var logIndex = Position(4);
-        if (objects != 0 && (footer[headerSize + 15] & 31) < 2)
+        var abbreviation = footer[headerSize + 15] & 31;
+        if (objects != 0 && (abbreviation < 2 || abbreviation > Hash.Size))
         {
             throw new InvalidDataException("Invalid reftable object ID length.");
         }
@@ -222,6 +227,8 @@ internal static class ReftableReader
         var foundRefIndex = false;
         var foundObjectIndex = false;
         var foundLogIndex = false;
+        var section = new ReftableBlock.Section();
+        var referenceBlocks = objects == 0 ? null : new HashSet<ulong>();
         while (position < end)
         {
             var prefix = position == 0 ? headerSize : 0;
@@ -239,11 +246,12 @@ internal static class ReftableReader
                 {
                     throw new InvalidDataException("Invalid reftable log position.");
                 }
+                if (!inLogs) section = new();
                 inLogs = true;
                 inIndex = false;
                 var limit = logIndex == 0 ? end : logIndex;
                 position += prefix + 4 + await ReadLogAsync(
-                    stream, pool, stack, prefix + 4, length, limit, ct);
+                    stream, pool, stack, section, prefix + 4, length, limit, ct);
                 continue;
             }
             // A single-level index may exceed the file's block size.
@@ -281,20 +289,34 @@ internal static class ReftableReader
                 {
                     throw new InvalidDataException("Invalid reftable object position.");
                 }
+                if (!inObjects) section = new();
                 inObjects = true;
                 inIndex = false;
             }
+            else if (inObjects || inIndex)
+            {
+                throw new InvalidDataException("Unexpected reftable reference block.");
+            }
+
+            using var buffer = pool.Take(length);
+            var start = prefix + 4;
+            await ReadFullyAsync(stream, buffer, start, length - start, ct);
+            // Index levels restart their key range, unlike consecutive data blocks.
+            var block = new ReftableBlock(buffer, start, length, inIndex ? null : section.Previous);
+            if (inIndex)
+            {
+                block.ReadIndex(section, ct);
+            }
+            else if (inObjects)
+            {
+                block.ReadObjects(abbreviation, referenceBlocks!, ct);
+            }
             else
             {
-                if (inObjects || inIndex)
-                {
-                    throw new InvalidDataException("Unexpected reftable reference block.");
-                }
-                using var buffer = pool.Take(length);
-                var start = prefix + 4;
-                await ReadFullyAsync(stream, buffer, start, length - start, ct);
-                new ReftableBlock(buffer, start, length).ReadReferences(stack, max - min, ct);
+                referenceBlocks?.Add((ulong)position);
+                block.ReadReferences(stack, max - min, ct);
             }
+            section.Add(position, block);
 
             // The last block can omit padding even in an aligned file.
             var next = position + length;
