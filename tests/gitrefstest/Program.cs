@@ -8,7 +8,9 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using GitReader.Primitive;
+using GitReader.Structures;
 using System;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -45,30 +47,76 @@ internal static class Program
         }
     }
 
+    private static string FormatLog(Hash hash, Signature committer, string message) =>
+        $"{hash} {committer.RawFormat} {message}";
+
     private static async Task ReadAsync(string path)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
         var head = await repository.GetCurrentHeadReferenceAsync();
+        if (head?.Name != structured.Head?.Name || !Nullable.Equals(head?.Target, structured.Head?.Head))
+        {
+            throw new InvalidDataException("HEAD differs between the two APIs.");
+        }
         if (head is { } current)
         {
             Console.WriteLine($"HEAD {current.Name} {current.Target}");
-            foreach (var entry in (await repository.GetRelatedReflogsAsync(current)).Reverse())
+            var logs = (await repository.GetRelatedReflogsAsync(current)).Reverse().ToArray();
+            var entries = await structured.GetHeadReflogsAsync();
+            if (!logs.Select(e => $"{e.Old} {FormatLog(e.Current, e.Committer, e.Message)}").
+                SequenceEqual(entries.Select(e => $"{e.OldCommit} {FormatLog(e.Commit, e.Committer, e.Message)}")))
             {
-                Console.WriteLine($"log {entry.Current} {entry.Message}");
+                throw new InvalidDataException("HEAD reflogs differ between the two APIs.");
+            }
+            foreach (var entry in logs)
+            {
+                Console.WriteLine($"log {FormatLog(entry.Current, entry.Committer, entry.Message)}");
             }
         }
-        var refs = (await repository.GetBranchHeadReferencesAsync()).
-            Concat(await repository.GetRemoteBranchHeadReferencesAsync()).
-            Select(r => $"{r.RelativePath} {r.Target}").
+        var branches = (await repository.GetBranchHeadReferencesAsync()).
+            Concat(await repository.GetRemoteBranchHeadReferencesAsync()).ToArray();
+        var paths = branches.Select(r => $"{r.RelativePath} {r.Target}");
+        var structuredPaths = structured.BranchesAll.Values.SelectMany(b => b).
+            Select(b => $"refs/{(b.IsRemote ? "remotes" : "heads")}/{b.Name} {b.Head}");
+        if (!paths.OrderBy(p => p, StringComparer.Ordinal).
+            SequenceEqual(structuredPaths.OrderBy(p => p, StringComparer.Ordinal)))
+        {
+            throw new InvalidDataException("Branch lists differ between the two APIs.");
+        }
+        foreach (var group in branches.GroupBy(b => b.Name))
+        {
+            var matches = await repository.GetBranchAllHeadReferenceAsync(group.Key);
+            if (!matches.SequenceEqual(group) ||
+                !(await repository.GetBranchHeadReferenceAsync(group.Key)).Equals(group.First()))
+            {
+                throw new InvalidDataException($"Individual branch lookup differs for {group.Key}.");
+            }
+        }
+        var refs = paths.
             Concat((await repository.GetTagReferencesAsync()).
                 Select(t => $"{t.RelativePath} {t.ObjectOrCommitHash}"));
         foreach (var reference in refs.OrderBy(r => r, StringComparer.Ordinal))
         {
             Console.WriteLine(reference);
         }
-        foreach (var entry in (await repository.GetStashesAsync()).Reverse())
+        var stashes = (await repository.GetStashesAsync()).Reverse().
+            Select(e => FormatLog(e.Current, e.Committer, e.Message)).ToArray();
+        if (!stashes.SequenceEqual(structured.Stashes.Select(e => FormatLog(e.Hash, e.Committer, e.Message))))
         {
-            Console.WriteLine($"stash {entry.Current} {entry.Message}");
+            throw new InvalidDataException("Stashes differ between the two APIs.");
+        }
+        foreach (var entry in stashes)
+        {
+            Console.WriteLine($"stash {entry}");
+        }
+        // The controlled history also checks Old, which git reflog show omits.
+        foreach (var branch in branches.Where(b => b.RelativePath == "refs/heads/sequence"))
+        {
+            foreach (var entry in await repository.GetRelatedReflogsAsync(branch))
+            {
+                Console.WriteLine($"sequence {entry.Old} {FormatLog(entry.Current, entry.Committer, entry.Message)}");
+            }
         }
     }
 }

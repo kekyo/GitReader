@@ -205,6 +205,11 @@ internal static class ReftableReader
         var objectIndex = Position(2);
         var logs = Position(3);
         var logIndex = Position(4);
+        // Empty tables have a header and footer but no first block.
+        if (end == headerSize)
+        {
+            return;
+        }
         using var blockHeader = pool.Take(4);
         var position = 0L;
         var inLogs = false;
