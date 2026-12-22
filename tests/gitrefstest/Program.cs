@@ -24,9 +24,9 @@ internal static class Program
 {
     public static int Main(string[] args)
     {
-        if (args.Length != 1 && (args.Length != 2 || args[1] is not ("--details" or "--bulk" or "--submodule")))
+        if (args.Length != 1 && (args.Length != 2 || args[1] is not ("--details" or "--bulk" or "--submodule" or "--snapshot")))
         {
-            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--submodule]");
+            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--submodule|--snapshot]");
             return 1;
         }
 
@@ -40,6 +40,7 @@ internal static class Program
                 "--details" => ReadDetailsAsync(args[0]),
                 "--bulk" => ReadBulkAsync(args[0]),
                 "--submodule" => ReadSubmoduleAsync(args[0]),
+                "--snapshot" => ReadAsync(args[0], true),
                 _ => ReadAsync(args[0]),
             };
             read.ContinueWith(_ => done.Set());
@@ -124,7 +125,7 @@ internal static class Program
         }
     }
 
-    private static async Task ReadAsync(string path)
+    private static async Task ReadAsync(string path, bool snapshotOnly = false)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
         using var structured = await Repository.Factory.OpenStructureAsync(path);
@@ -136,7 +137,10 @@ internal static class Program
         if (head is { } current)
         {
             Console.WriteLine($"HEAD {current.Name} {current.Target}");
-            var logs = (await repository.GetRelatedReflogsAsync(current)).Reverse().ToArray();
+        }
+        if (!snapshotOnly && head is { } logged)
+        {
+            var logs = (await repository.GetRelatedReflogsAsync(logged)).Reverse().ToArray();
             var entries = await structured.GetHeadReflogsAsync();
             if (!logs.Select(e => $"{e.Old} {FormatLog(e.Current, e.Committer, e.Message)}").
                 SequenceEqual(entries.Select(e => $"{e.OldCommit} {FormatLog(e.Commit, e.Committer, e.Message)}")))
@@ -158,7 +162,8 @@ internal static class Program
         {
             throw new InvalidDataException("Branch lists differ between the two APIs.");
         }
-        foreach (var group in branches.GroupBy(b => b.Name))
+        // Large snapshots compare the complete enumeration without rescanning it per name.
+        foreach (var group in branches.Where(_ => !snapshotOnly).GroupBy(b => b.Name))
         {
             var matches = await repository.GetBranchAllHeadReferenceAsync(group.Key);
             if (!matches.SequenceEqual(group) ||
@@ -177,6 +182,8 @@ internal static class Program
         {
             Console.WriteLine(reference);
         }
+        if (snapshotOnly)
+            return;
         var stashes = (await repository.GetStashesAsync()).Reverse().
             Select(e => FormatLog(e.Current, e.Committer, e.Message)).ToArray();
         if (!stashes.SequenceEqual(structured.Stashes.Select(e => FormatLog(e.Hash, e.Committer, e.Message))))
