@@ -285,6 +285,31 @@ public sealed class TagResolutionTests
         var error = Assert.ThrowsAsync<InvalidDataException>(async () => await repository.GetTagAsync(reference));
         Assert.That(error!.Message, Does.Contain("Circular"));
     }
+
+    /// <summary>Readers using an old pack list can still reach new packs and old annotations.</summary>
+    [Test]
+    public async Task ReplacePacksWhileOpen()
+    {
+        await Git("tag -a -m old original");
+        await Git("repack -ad");
+        await Git("pack-refs --all");
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        var first = await primitive.GetTagReferenceAsync("original");
+        Assert.That((await primitive.GetTagAsync(first)).Message, Is.EqualTo("old\n"));
+        await Git("commit --allow-empty -m newer");
+        await Git("tag -a -m new created");
+        using var fresh = await Repository.Factory.OpenPrimitiveAsync(path);
+        var created = await fresh.GetTagReferenceAsync("created");
+        Assert.That((await primitive.GetTagAsync(created)).Message, Is.EqualTo("new\n"));
+        await Git("repack -d");
+        Assert.That((await primitive.GetTagAsync(created)).Message, Is.EqualTo("new\n"));
+        await Git("repack -adf");
+        await Git("gc");
+        Assert.That((await primitive.GetTagAsync(first)).Message, Is.EqualTo("old\n"));
+        Assert.That((await structured.Tags["original"].GetAnnotationAsync()).Message, Is.EqualTo("old\n"));
+        Assert.That((await primitive.GetTagAsync(created)).Message, Is.EqualTo("new\n"));
+    }
 }
 
 /// <summary>Unpeeled tag chains generated with Git 2.54.0 and verified with rev-parse and cat-file.</summary>

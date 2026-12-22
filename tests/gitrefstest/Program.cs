@@ -12,6 +12,7 @@ using GitReader.Structures;
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -23,9 +24,9 @@ internal static class Program
 {
     public static int Main(string[] args)
     {
-        if (args.Length != 1 && (args.Length != 2 || args[1] != "--details"))
+        if (args.Length != 1 && (args.Length != 2 || args[1] is not ("--details" or "--bulk" or "--submodule")))
         {
-            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details]");
+            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--submodule]");
             return 1;
         }
 
@@ -34,7 +35,13 @@ internal static class Program
             // Waiting on an incomplete .NET 3.5 TPL task can invoke a
             // Windows-only thread primitive under Mono.
             using var done = new ManualResetEvent(false);
-            var read = args.Length == 2 ? ReadDetailsAsync(args[0]) : ReadAsync(args[0]);
+            var read = args.ElementAtOrDefault(1) switch
+            {
+                "--details" => ReadDetailsAsync(args[0]),
+                "--bulk" => ReadBulkAsync(args[0]),
+                "--submodule" => ReadSubmoduleAsync(args[0]),
+                _ => ReadAsync(args[0]),
+            };
             read.ContinueWith(_ => done.Set());
             done.WaitOne();
             read.GetAwaiter().GetResult();
@@ -49,6 +56,48 @@ internal static class Program
 
     private static string FormatLog(Hash hash, Signature committer, string message) =>
         $"{hash} {committer.RawFormat} {message}";
+
+    // A single enumeration avoids a per-name scan of a large files backend.
+    private static async Task ReadBulkAsync(string path)
+    {
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        var refs = await primitive.GetTagReferencesAsync();
+        if (refs.Length != structured.Tags.Count)
+            throw new InvalidDataException("Tag counts differ.");
+        foreach (var reference in refs.OrderBy(r => r.Name, StringComparer.Ordinal))
+        {
+            var tag = structured.Tags[reference.Name];
+            var resolved = await primitive.GetTagAsync(reference);
+            var annotation = tag.HasAnnotation ? await tag.GetAnnotationAsync() : null;
+            var outer = tag.TagHash ?? tag.ObjectHash;
+            if (!outer.Equals(reference.ObjectOrCommitHash) || tag.Name != resolved.Name ||
+                tag.Type != resolved.Type || !tag.ObjectHash.Equals(resolved.Hash) ||
+                !Nullable.Equals(annotation?.Tagger, resolved.Tagger) || annotation?.Message != resolved.Message)
+                throw new InvalidDataException($"Tag data differs for {reference.Name}.");
+            Console.WriteLine($"{reference.RelativePath} {outer} {tag.Type.ToString().ToLowerInvariant()} " +
+                $"{tag.ObjectHash} {Encoding.UTF8.GetByteCount(resolved.Message ?? string.Empty)}");
+        }
+    }
+
+    private static async Task ReadSubmoduleAsync(string path)
+    {
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        var head = (await primitive.GetCurrentHeadReferenceAsync())!.Value.Target;
+        var commit = (await primitive.GetCommitAsync(head))!.Value;
+        var tree = await primitive.GetTreeAsync(commit.TreeRoot);
+        using var child = await primitive.OpenSubModuleAsync(new[] { tree.Children.Single(e => e.Name == "child") });
+        var root = await (await structured.Head!.GetHeadCommitAsync()).GetTreeRootAsync();
+        using var module = await root.Children.OfType<TreeSubModuleEntry>().Single().OpenSubModuleAsync();
+        var current = (await child.GetCurrentHeadReferenceAsync())!.Value;
+        var tag = await child.GetTagAsync(await child.GetTagReferenceAsync("inside"));
+        if (!module.Head!.Head.Equals(current.Target) || module.Head.Name != current.Name ||
+            !module.Tags["inside"].ObjectHash.Equals(tag.Hash) ||
+            (await module.Tags["inside"].GetAnnotationAsync()).Message != tag.Message)
+            throw new InvalidDataException("Submodule snapshots differ.");
+        Console.WriteLine($"{current.Name} {current.Target} {tag.Hash} {tag.Message?.TrimEnd()}");
+    }
 
     private static async Task ReadDetailsAsync(string path)
     {
@@ -118,9 +167,12 @@ internal static class Program
                 throw new InvalidDataException($"Individual branch lookup differs for {group.Key}.");
             }
         }
-        var refs = paths.
-            Concat((await repository.GetTagReferencesAsync()).
-                Select(t => $"{t.RelativePath} {t.ObjectOrCommitHash}"));
+        var tags = await repository.GetTagReferencesAsync();
+        if (tags.Length != structured.Tags.Count ||
+            tags.Any(t => !(structured.Tags[t.Name].TagHash ?? structured.Tags[t.Name].ObjectHash).
+                Equals(t.ObjectOrCommitHash)))
+            throw new InvalidDataException("Tag references differ between the two APIs.");
+        var refs = paths.Concat(tags.Select(t => $"{t.RelativePath} {t.ObjectOrCommitHash}"));
         foreach (var reference in refs.OrderBy(r => r, StringComparer.Ordinal))
         {
             Console.WriteLine(reference);
