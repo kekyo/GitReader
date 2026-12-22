@@ -28,6 +28,8 @@ public sealed class RepositoryFormatTests
     }
 
     [TestCase("")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=files")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=sha\\\n1")]
     [TestCase("[core]\nrepositoryFormatVersion=0\n[extensions]\npreciousObjects=true\nunknown=unused")]
     [TestCase("[extensions]\nobjectformat = \"sha1\" # comment\nrefStorage=files\n[core]\nrepositoryformatversion=1")]
     public async Task ReadUnbornRepository(string config)
@@ -42,11 +44,13 @@ public sealed class RepositoryFormatTests
 
     [TestCase("[core]\nrepositoryFormatVersion=2", "repositoryformatversion")]
     [TestCase("[CORE]\nRepositoryFormatVERSION = \"1\"\n[Extensions] ; comment\nObjectFormat = \"sha256\" # comment", "objectformat")]
-    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=reftable", "refstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=other", "refstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=files:///somewhere", "refstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nfuture=yes", "future")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=other", "objectstorage")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions] # [ignored]\nobjectFormat=sha256", "objectformat")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=files:///other", "objectstorage")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectFormat=sha256\nrefStorage=reftable", "objectformat")]
     public void RejectUnsupportedFormatsBeforeReferences(string config, string key)
     {
         var path = Create(config);
@@ -64,6 +68,7 @@ public sealed class RepositoryFormatTests
     }
 
     [TestCase("[core]\nrepositoryformatversion=invalid")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\npreciousObjects=invalid")]
     [TestCase("[extensions]\nobjectFormat=sha256")]
     [TestCase("[core]\nrepositoryFormatVersion=0\n[extensions]\nrefStorage=reftable")]
     [TestCase("[core]\nrepositoryFormatVersion=1\n[extensions]\nobjectFormat=")]
@@ -75,6 +80,21 @@ public sealed class RepositoryFormatTests
         Assert.ThrowsAsync<InvalidDataException>(async () =>
         {
             using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        });
+    }
+
+    [Test]
+    public async Task CheckSubmoduleFormatIndependently()
+    {
+        var path = Create("[core]\nrepositoryformatversion = 0");
+        var submodule = Directory.CreateDirectory(Path.Combine(path, ".git/modules/child"));
+        File.WriteAllText(Path.Combine(submodule.FullName, "config"),
+            "[core]\nrepositoryformatversion = 1\n[extensions]\nobjectformat = sha256");
+        using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        var entry = new PrimitiveTreeEntry(default, "child", PrimitiveModeFlags.SubModule);
+        Assert.ThrowsAsync<NotSupportedException>(async () =>
+        {
+            using var child = await repository.OpenSubModuleAsync(new[] { entry });
         });
     }
 }

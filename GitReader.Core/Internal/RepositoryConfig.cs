@@ -26,7 +26,7 @@ internal sealed class RepositoryConfig
 
     // Format negotiation uses the repository's own config, including for submodules.
     // Collect the settings first: the extensions section can precede core.
-    public static async Task ReadAsync(Repository repository, CancellationToken ct)
+    public static async Task<bool> ReadAsync(Repository repository, CancellationToken ct)
     {
         var path = repository.fileSystem.Combine(repository.GitPath, "config");
         using var stream = await repository.fileSystem.OpenAsync(path, false, ct);
@@ -37,10 +37,16 @@ internal sealed class RepositoryConfig
         while (await reader.ReadLineAsync(ct) is { } line)
         {
             ct.ThrowIfCancellationRequested();
+            while (Continues(line))
+            {
+                var next = await reader.ReadLineAsync(ct) ??
+                    throw new InvalidDataException("Incomplete Git configuration line.");
+                line = line.Substring(0, line.Length - 1) + next;
+            }
             line = line.TrimStart('\ufeff', ' ', '\t');
             if (line.StartsWith("[", StringComparison.Ordinal))
             {
-                var end = line.LastIndexOf(']');
+                var end = FindSectionEnd(line);
                 if (end <= 1)
                 {
                     throw new InvalidDataException("Invalid Git configuration section.");
@@ -59,7 +65,8 @@ internal sealed class RepositoryConfig
             }
 
             var separator = line.IndexOf('=');
-            var key = (separator < 0 ? line : line.Substring(0, separator)).Trim().ToLowerInvariant();
+            var key = (separator < 0 ? line.Split('#', ';')[0] : line.Substring(0, separator)).
+                Trim().ToLowerInvariant();
             if (remote != null && key == "url" && separator >= 0)
             {
                 if (!config.remotes.ContainsKey(remote))
@@ -81,6 +88,56 @@ internal sealed class RepositoryConfig
 
         config.Validate();
         repository.remoteUrls = config.remotes;
+        return config.format.TryGetValue("extensions.refstorage", out var storage) && storage == "reftable";
+    }
+
+    private static bool Continues(string line)
+    {
+        if (!line.EndsWith("\\", StringComparison.Ordinal))
+        {
+            return false;
+        }
+        var quoted = false;
+        for (var i = 0; i < line.Length; i++)
+        {
+            if (line[i] == '\\')
+            {
+                if (++i == line.Length)
+                {
+                    return true;
+                }
+            }
+            else if (line[i] == '"')
+            {
+                quoted = !quoted;
+            }
+            else if (!quoted && (line[i] == ';' || line[i] == '#'))
+            {
+                break;
+            }
+        }
+        return false;
+    }
+
+    private static int FindSectionEnd(string line)
+    {
+        var quoted = false;
+        for (var i = 1; i < line.Length; i++)
+        {
+            if (quoted && line[i] == '\\')
+            {
+                i++;
+            }
+            else if (line[i] == '"')
+            {
+                quoted = !quoted;
+            }
+            else if (!quoted && line[i] == ']')
+            {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private static string ParseValue(string text)
@@ -130,6 +187,29 @@ internal sealed class RepositoryConfig
         return value.ToString(0, length);
     }
 
+    private static bool ReadBoolean(string key, string? value)
+    {
+        switch (value?.ToLowerInvariant())
+        {
+            case null:
+            case "true":
+            case "on":
+            case "yes":
+                return true;
+            case "":
+            case "false":
+            case "off":
+            case "no":
+                return false;
+            default:
+                if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n))
+                {
+                    return n != 0;
+                }
+                throw new InvalidDataException($"Invalid {key}: {value}");
+        }
+    }
+
     private void Validate()
     {
         var version = 0;
@@ -153,9 +233,16 @@ internal sealed class RepositoryConfig
             {
                 case Version:
                 case "extensions.noop":
+                    continue;
                 case "extensions.preciousobjects":
                 case "extensions.worktreeconfig":
+                    ReadBoolean(key, value);
+                    continue;
                 case "extensions.partialclone":
+                    if (string.IsNullOrEmpty(value))
+                    {
+                        throw new InvalidDataException($"Missing value for {key}.");
+                    }
                     continue;
                 case "extensions.objectformat":
                 case "extensions.refstorage":
@@ -180,11 +267,15 @@ internal sealed class RepositoryConfig
 
             if (key == "extensions.noop-v1" ||
                 key == "extensions.objectformat" && value == "sha1" ||
-                key == "extensions.refstorage" && value == "files")
+                key == "extensions.objectstorage" && value == "files" ||
+                (key == "extensions.relativeworktrees" || key == "extensions.submodulepathconfig") &&
+                    !ReadBoolean(key, value) ||
+                key == "extensions.refstorage" && (value == "files" || value == "reftable"))
             {
                 continue;
             }
-            if ((key == "extensions.objectformat" || key == "extensions.refstorage") &&
+            if ((key == "extensions.objectformat" || key == "extensions.refstorage" ||
+                key == "extensions.objectstorage" || key == "extensions.compatobjectformat") &&
                 string.IsNullOrEmpty(value))
             {
                 throw new InvalidDataException($"Missing value for {key}.");

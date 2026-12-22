@@ -19,6 +19,17 @@ open System.Threading.Tasks
 type public StructuredRepositoryTests() =
 
     [<Test>]
+    member _.ReadReftable() = task {
+        use! repository = Repository.Factory.openStructured(RepositoryTestsSetUp.getBasePath("reftable"))
+        let! logs = repository.getHeadReflogs()
+        let head = repository.getCurrentHead() |> unwrapOption
+        Assert.That(head.Name, Is.EqualTo("main"))
+        Assert.That(repository.Tags.["v2"].ObjectHash, Is.EqualTo(head.Head))
+        Assert.That(logs.[0].Message, Is.EqualTo("reset: moving to HEAD"))
+        Assert.That(repository.Stashes.[0].Message, Is.EqualTo("On main: stash-3"))
+    }
+
+    [<Test>]
     member _.GetCurrentHead() = task {
         use! repository = Repository.Factory.openStructured(
             RepositoryTestsSetUp.getBasePath("test1"))

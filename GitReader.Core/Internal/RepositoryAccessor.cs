@@ -113,13 +113,11 @@ internal static class RepositoryAccessor
 
     internal readonly struct CandidateFilePath
     {
-        public readonly string GitPath;
         public readonly string BasePath;
         public readonly string Path;
         
-        public CandidateFilePath(string gitPath, string basePath, string path)
+        public CandidateFilePath(string basePath, string path)
         {
-            this.GitPath = gitPath;
             this.BasePath = basePath;
             this.Path = path;
         }
@@ -139,7 +137,7 @@ internal static class RepositoryAccessor
             var candidatePath = repository.fileSystem.Combine(gitPath, relativePathFromGitPath);
             if (await repository.fileSystem.IsFileExistsAsync(candidatePath, ct))
             {
-                return new(gitPath, repository.fileSystem.GetDirectoryPath(candidatePath), candidatePath);
+                return new(repository.fileSystem.GetDirectoryPath(candidatePath), candidatePath);
             }
         }
         return null;
@@ -148,8 +146,10 @@ internal static class RepositoryAccessor
     public static async Task InitializeAsync(Repository repository, CancellationToken ct)
     {
         // Must set remote URLs before reading FETCH_HEAD.
-        await RepositoryConfig.ReadAsync(repository, ct);
-        repository.references = await FileReferenceStore.OpenAsync(repository, ct);
+        var reftable = await RepositoryConfig.ReadAsync(repository, ct);
+        repository.references = reftable ?
+            await ReftableStore.OpenAsync(repository, ct) :
+            await FileReferenceStore.OpenAsync(repository, ct);
     }
 
     private static void CheckReferenceName(string name)

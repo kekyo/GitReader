@@ -44,7 +44,7 @@ public readonly struct PrimitiveReflogEntry :
     /// <param name="current">The hash of the current commit.</param>
     /// <param name="committer">The signature of the committer.</param>
     /// <param name="message">The message describing the reflog entry.</param>
-    private PrimitiveReflogEntry(
+    internal PrimitiveReflogEntry(
         Hash old, Hash current, Signature committer, string message)
     {
         this.Old = old;

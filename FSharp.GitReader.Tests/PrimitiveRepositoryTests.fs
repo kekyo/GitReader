@@ -21,6 +21,18 @@ open System.Threading.Tasks
 type public PrimitiveRepositoryTests() =
 
     [<Test>]
+    member _.ReadReftable() = task {
+        use! repository = Repository.Factory.openPrimitive(RepositoryTestsSetUp.getBasePath("reftable"))
+        let! head = repository.getCurrentHeadReference() |> unwrapOptionAsy
+        let! logs = repository.getRelatedReflogs(head)
+        let! stashes = repository.getStashes()
+        Assert.That(head.Name, Is.EqualTo("main"))
+        Assert.That(logs.Length, Is.EqualTo(8))
+        Assert.That(logs.[0].Message, Is.EqualTo("commit (initial): initial"))
+        Assert.That(stashes.[0].Message, Is.EqualTo("On main: stash-1"))
+    }
+
+    [<Test>]
     member _.RejectSha256BeforeReadingReferences() = task {
         let path = RepositoryTestsSetUp.getBasePath("sha256")
         let git = Directory.CreateDirectory(Path.Combine(path, ".git"))

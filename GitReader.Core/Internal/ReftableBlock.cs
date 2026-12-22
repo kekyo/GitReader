@@ -7,6 +7,7 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
+using GitReader.Primitive;
 using System;
 using System.IO;
 using System.Text;
@@ -141,6 +142,61 @@ internal sealed class ReftableBlock
             throw new InvalidDataException("Missing reftable restart record.");
         }
         return false;
+    }
+
+    public void ReadLogs(ReftableStack stack, CancellationToken ct)
+    {
+        while (HasRecord())
+        {
+            ct.ThrowIfCancellationRequested();
+            var type = ReadKey();
+            if (keyLength <= 9 || key[keyLength - 9] != 0 || type > 1)
+            {
+                throw new InvalidDataException("Invalid reftable log key.");
+            }
+            var name = Encoding.UTF8.GetString(key, 0, keyLength - 9);
+            var update = ~UInt64(key, keyLength - 8);
+            if (type == 0)
+            {
+                stack.AddLog(name, update, null);
+                continue;
+            }
+
+            var old = ReadHash();
+            var current = ReadHash();
+            var author = ReadString();
+            var email = ReadString();
+            var seconds = ReadVarint();
+            var offset = Take(2);
+            int minutes = unchecked((short)((buffer[offset] << 8) | buffer[offset + 1]));
+            var message = ReadString().TrimEnd('\n', '\r');
+            // Git preserves empty reflogs with an existence marker.
+            if (old.Equals(default(Hash)) && current.Equals(default(Hash)))
+            {
+                stack.AddLog(name, update, null);
+                continue;
+            }
+            // Git 2.50.1 wrote signed HHMM instead of minutes. Only convert
+            // unambiguous legacy values (e.g. 900 for +09:00).
+            if (Math.Abs(minutes) > 840 && Math.Abs(minutes % 100) < 60)
+            {
+                minutes = minutes / 100 * 60 + minutes % 100;
+            }
+            if (seconds > 253402300799UL || minutes < -840 || minutes > 840)
+            {
+                throw new InvalidDataException("Invalid reftable log timestamp.");
+            }
+            try
+            {
+                var date = Utilities.FromUnixTimeSeconds((long)seconds, TimeSpan.FromMinutes(minutes));
+                stack.AddLog(name, update, new PrimitiveReflogEntry(
+                    old, current, new Signature(author, email, date), message));
+            }
+            catch (ArgumentOutOfRangeException ex)
+            {
+                throw new InvalidDataException("Invalid reftable log timestamp.", ex);
+            }
+        }
     }
 
     public void ReadReferences(ReftableStack stack, ulong updateRange, CancellationToken ct)

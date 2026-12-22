@@ -8,9 +8,11 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using GitReader.IO;
+using GitReader.Primitive;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -20,6 +22,27 @@ internal sealed class ReftableStack
 {
     public readonly Dictionary<string, ReferenceValue> References = new();
     private readonly HashSet<string> deleted = new();
+
+    private readonly Dictionary<string, SortedDictionary<ulong, PrimitiveReflogEntry?>> logs = new();
+
+    public PrimitiveReflogEntry[] ReadReflog(string name) =>
+        logs.TryGetValue(name, out var entries) ?
+            entries.Values.Where(value => value.HasValue).Select(value => value!.Value).ToArray() :
+            Utilities.Empty<PrimitiveReflogEntry>();
+
+    internal void AddLog(string name, ulong update, PrimitiveReflogEntry? entry)
+    {
+        if (!logs.TryGetValue(name, out var entries))
+        {
+            entries = new();
+            logs.Add(name, entries);
+        }
+        // The same update may be rewritten or deleted in a newer table.
+        if (!entries.ContainsKey(update))
+        {
+            entries.Add(update, entry);
+        }
+    }
 
     internal void AddReference(string name, ReferenceValue? value)
     {

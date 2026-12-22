@@ -47,6 +47,9 @@ public sealed class ReftableTests
     [TestCase(4)]   // Version
     [TestCase(27)]  // Length
     [TestCase(28)]  // First record cannot reuse a previous key
+    [TestCase(1981)] // First zlib header
+    [TestCase(2091)] // First zlib checksum
+    [TestCase(4662)] // Log index length
     [TestCase(-1)]  // Footer checksum
     public void RejectCorruptBlocks(int offset)
     {
@@ -69,6 +72,14 @@ public sealed class ReftableTests
         var table = Directory.CreateDirectory(Path.Combine(path, "reftable"));
         File.WriteAllText(Path.Combine(table.FullName, "tables.list"), name + "\n");
         Assert.ThrowsAsync<InvalidDataException>(async () => await ReadAsync(path));
+    }
+
+    [Test]
+    public void RejectTruncatedFile()
+    {
+        using var stream = new MemoryStream(new byte[17]);
+        Assert.ThrowsAsync<InvalidDataException>(async () =>
+            await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(), default));
     }
 
     [Test]
