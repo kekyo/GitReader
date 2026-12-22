@@ -43,6 +43,18 @@ public sealed class ReftableTests
         Assert.That(refs["refs/tags/v1"].Peeled, Is.Null);
     }
 
+    [Test]
+    public async Task ReadPaddedLogIndexes()
+    {
+        // Git 2.98.0, blockSize=384. The 134 compressed log blocks are
+        // followed by seven padded index blocks and a final root index.
+        var stack = await ReadAsync(RepositoryTestsSetUp.GetBasePath("reftable-index"));
+        Assert.That(stack.References["refs/heads/group/item-380"].Hash,
+            Is.EqualTo(stack.References["refs/heads/main"].Hash));
+        Assert.That(stack.ReadReflog("HEAD"), Has.Length.EqualTo(8));
+        Assert.That(stack.ReadReflog("refs/stash"), Has.Length.EqualTo(2));
+    }
+
     [TestCase(0)]   // Magic
     [TestCase(4)]   // Version
     [TestCase(27)]  // Length

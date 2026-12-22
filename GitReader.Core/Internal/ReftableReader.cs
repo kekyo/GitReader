@@ -234,15 +234,13 @@ internal static class ReftableReader
             }
             if (inLogs)
             {
-                // The footer points to the highest index level. As with log
-                // data, log index blocks are contiguous and have no padding.
-                if (type != 'i' || logIndex == 0 || length < 6 || length > end - position)
+                // The footer points to the highest index level. Unlike the
+                // compressed logs, each index block can be padded.
+                if (type != 'i' || logIndex == 0)
                 {
                     throw new InvalidDataException("Invalid reftable log index.");
                 }
                 foundLogIndex |= position == logIndex;
-                position += length;
-                continue;
             }
 
             if (length < prefix + 6 || length > end - position ||
@@ -252,7 +250,7 @@ internal static class ReftableReader
                 (position == refIndex && refIndex != 0 && type != 'i') ||
                 (position == objects && objects != 0 && type != 'o') ||
                 (position == objectIndex && objectIndex != 0 && type != 'i') ||
-                (logs != 0 && position + length > logs))
+                (!inLogs && logs != 0 && position + length > logs))
             {
                 throw new InvalidDataException("Invalid reftable block.");
             }
@@ -276,7 +274,7 @@ internal static class ReftableReader
                     next = position + blockSize;
                 }
             }
-            if (next > end || (logs != 0 && next > logs))
+            if (next > end || (!inLogs && logs != 0 && next > logs))
             {
                 throw new InvalidDataException("Invalid reftable padding.");
             }
