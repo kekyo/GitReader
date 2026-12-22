@@ -51,7 +51,8 @@ internal static class WorktreeAccessor
             repository,
             "(main)",
             mainWorktreePath,
-            WorktreeStatus.Normal));
+            await repository.references.ReadAsync(repository.GitPath, "HEAD", ct) is { Target: null } ?
+                WorktreeStatus.Detached : WorktreeStatus.Normal));
 
         // Get additional worktrees from worktrees directory
         var worktreesPath = repository.fileSystem.Combine(repository.GitPath, "worktrees");
@@ -116,46 +117,9 @@ internal static class WorktreeAccessor
         PrimitiveWorktree worktree, CancellationToken ct)
 #endif
     {
-        try
-        {
-            if (worktree.IsMain)
-            {
-                var results = await RepositoryAccessor.ReadHashAsync(worktree.Repository, "HEAD", ct);
-                return results?.Hash;
-            }
-            if (worktree.WorktreeDir != null)
-            {
-                var headPath = worktree.Repository.fileSystem.Combine(worktree.WorktreeDir, "HEAD");
-                if (await worktree.Repository.fileSystem.IsFileExistsAsync(headPath, ct))
-                {
-                    using var headFs = await worktree.Repository.fileSystem.OpenAsync(headPath, false, ct);
-                    var headTr = new AsyncTextReader(headFs);
-                    var headContent = (await headTr.ReadToEndAsync(ct)).Trim();
-
-                    if (headContent.StartsWith("ref: "))
-                    {
-                        // Branch reference
-                        var refPath = headContent.Substring(5);
-                        var results = await RepositoryAccessor.ReadHashAsync(worktree.Repository, refPath, ct);
-                        return results?.Hash;
-                    }
-                    else
-                    {
-                        // Direct hash (detached HEAD)
-                        if (Hash.TryParse(headContent, out var parsedHash))
-                        {
-                            return parsedHash;
-                        }
-                    }
-                }
-            }
-            
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
+        var result = await RepositoryAccessor.ReadHashAsync(
+            worktree.Repository, "HEAD", ct, worktree.WorktreeDir ?? worktree.Repository.GitPath);
+        return result?.Hash;
     }
 
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
@@ -166,54 +130,10 @@ internal static class WorktreeAccessor
         PrimitiveWorktree worktree, CancellationToken ct)
 #endif
     {
-        try
-        {
-            if (worktree.IsMain)
-            {
-                var headPath = worktree.Repository.fileSystem.Combine(worktree.Repository.GitPath, "HEAD");
-                if (!await worktree.Repository.fileSystem.IsFileExistsAsync(headPath, ct))
-                {
-                    return null;
-                }
-
-                using var fs = await worktree.Repository.fileSystem.OpenAsync(headPath, false, ct);
-                var tr = new AsyncTextReader(fs);
-                var headContent = (await tr.ReadToEndAsync(ct)).Trim();
-
-                if (headContent.StartsWith("ref: refs/heads/"))
-                {
-                    return headContent.Substring(16);
-                }
-
-                return null;
-            }
-            if (worktree.WorktreeDir != null)
-            {
-                var headPath = worktree.Repository.fileSystem.Combine(worktree.WorktreeDir, "HEAD");
-                if (await worktree.Repository.fileSystem.IsFileExistsAsync(headPath, ct))
-                {
-                    using var headFs = await worktree.Repository.fileSystem.OpenAsync(headPath, false, ct);
-                    var headTr = new AsyncTextReader(headFs);
-                    var headContent = (await headTr.ReadToEndAsync(ct)).Trim();
-
-                    if (headContent.StartsWith("ref: "))
-                    {
-                        // Branch reference
-                        var refPath = headContent.Substring(5);
-                        if (refPath.StartsWith("refs/heads/"))
-                        {
-                            return refPath.Substring(11);
-                        }
-                    }
-                }
-            }
-            
-            return null;
-        }
-        catch
-        {
-            return null;
-        }
+        var head = await worktree.Repository.references.ReadAsync(
+            worktree.WorktreeDir ?? worktree.Repository.GitPath, "HEAD", ct);
+        return head?.Target is { } target && target.StartsWith("refs/heads/", StringComparison.Ordinal) ?
+            target.Substring(11) : null;
     }
 
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
@@ -265,23 +185,14 @@ internal static class WorktreeAccessor
 
             // Determine status
             var status = WorktreeStatus.Normal;
-            var headPath = repository.fileSystem.Combine(worktreeDir, "HEAD");
-            
             if (isLocked)
             {
                 status = WorktreeStatus.Locked;
             }
-            else if (await repository.fileSystem.IsFileExistsAsync(headPath, ct))
+            else if (await repository.references.ReadAsync(worktreeDir, "HEAD", ct) is { Target: null })
             {
-                using var headFs = await repository.fileSystem.OpenAsync(headPath, false, ct);
-                var headTr = new AsyncTextReader(headFs);
-                var headContent = (await headTr.ReadToEndAsync(ct)).Trim();
-
-                if (!headContent.StartsWith("ref: ") && Hash.TryParse(headContent, out _))
-                {
-                    // Direct hash (detached HEAD)
-                    status = WorktreeStatus.Detached;
-                }
+                // Direct hash (detached HEAD)
+                status = WorktreeStatus.Detached;
             }
 
             return new PrimitiveWorktree(
@@ -291,9 +202,9 @@ internal static class WorktreeAccessor
                 status,
                 worktreeDir);
         }
-        catch
+        catch (IOException)
         {
-            // If any error occurs, return null
+            // A linked worktree can be removed during enumeration.
             return null;
         }
     }

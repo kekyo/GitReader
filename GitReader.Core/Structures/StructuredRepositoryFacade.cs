@@ -63,7 +63,7 @@ internal static class StructuredRepositoryFacade
         if (await RepositoryAccessor.ReadHashAsync(
             repository, "HEAD", ct) is { } results)
         {
-            return new(rwr, results.Names.Last(), results.Hash, false);
+            return new(rwr, results.Name, results.Hash, false);
         }
         else
         {
@@ -160,14 +160,7 @@ internal static class StructuredRepositoryFacade
 
         try
         {
-            // Must set remote urls first
-            await RepositoryConfig.ReadAsync(repository, ct);
-
-            // Read FETCH_HEAD and packed-refs.
-            var (fhc1, fhc2) = await repository.concurrentScope.Join(
-                RepositoryAccessor.ReadFetchHeadsAsync(repository, ct),
-                RepositoryAccessor.ReadPackedRefsAsync(repository, ct));
-            repository.referenceCache = fhc1.Combine(fhc2);
+            await RepositoryAccessor.InitializeAsync(repository, ct);
 
             // Read all other requirements.
             var rwr = new WeakReference(repository);
@@ -197,10 +190,12 @@ internal static class StructuredRepositoryFacade
         IConcurrentScope concurrentScope,
         CancellationToken ct)
     {
-        var (gitPath, alternativePaths) = await RepositoryAccessor.DetectLocalRepositoryPathAsync(
+        var (gitPath, alternativePaths, workingPath) = await RepositoryAccessor.DetectLocalRepositoryPathAsync(
             path, fileSystem, ct);
-        return await InternalOpenStructuredAsync(
+        var repository = await InternalOpenStructuredAsync(
             gitPath, alternativePaths, fileSystem, concurrentScope, ct);
+        repository.workingPath = workingPath;
+        return repository;
     }
 
     //////////////////////////////////////////////////////////////////////////

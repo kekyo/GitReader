@@ -30,7 +30,9 @@ public abstract class Repository : IDisposable
     internal FileStreamCache fileStreamCache;
     internal ObjectAccessor objectAccessor;
     internal ReadOnlyDictionary<string, string> remoteUrls = null!;
-    internal ReferenceCache referenceCache;
+    internal IReferenceStore references = null!;
+    internal string WorktreeGitPath => TryingPathList[0];
+    internal string workingPath;
 
     private protected Repository(
         string gitPath,
@@ -39,6 +41,7 @@ public abstract class Repository : IDisposable
         IConcurrentScope concurrentScope)
     {
         this.GitPath = gitPath;
+        this.workingPath = fileSystem.GetDirectoryPath(gitPath);
         this.TryingPathList = [..alternativeGitPaths, gitPath];
         this.concurrentScope = concurrentScope;
         this.fileSystem = fileSystem;

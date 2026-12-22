@@ -27,7 +27,7 @@ internal static class GitIndexReader
         Repository repository, CancellationToken ct)
 #endif
     {
-        var indexPath = repository.fileSystem.Combine(repository.GitPath, "index");
+        var indexPath = repository.fileSystem.Combine(repository.WorktreeGitPath, "index");
         if (!await repository.fileSystem.IsFileExistsAsync(indexPath, ct))
         {
             return new GitIndexEntry[0];
