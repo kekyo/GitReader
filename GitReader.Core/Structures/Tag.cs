@@ -86,10 +86,7 @@ public sealed class Tag :
         this.TagHash.Equals(rhs.TagHash) &&
         this.Type.Equals(rhs.Type) &&
         this.ObjectHash.Equals(rhs.ObjectHash) &&
-        this.Name.Equals(rhs.Name) &&
-        this.annotation is { } la &&
-        rhs.annotation is { } ra &&
-        la.Equals(ra);
+        this.Name.Equals(rhs.Name);
 
     bool IEquatable<Tag>.Equals(Tag? rhs) =>
         this.Equals(rhs!);
@@ -114,7 +111,6 @@ public sealed class Tag :
             hashCode = (hashCode * 397) ^ this.Type.GetHashCode();
             hashCode = (hashCode * 397) ^ this.ObjectHash.GetHashCode();
             hashCode = (hashCode * 397) ^ this.Name.GetHashCode();
-            hashCode = (hashCode * 397) ^ this.annotation?.GetHashCode() ?? 0;
             return hashCode;
         }
     }

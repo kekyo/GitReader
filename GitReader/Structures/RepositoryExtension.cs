@@ -52,6 +52,7 @@ public static class RepositoryExtension
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the commit that the tag points to.</returns>
     /// <exception cref="InvalidOperationException">Thrown when the tag does not point to a commit.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The target commit is missing.</exception>
     public static Task<Commit> GetCommitAsync(
         this Tag tag,
         CancellationToken ct = default) =>
@@ -67,6 +68,7 @@ public static class RepositoryExtension
     /// <param name="tag">The tag to get the annotation from.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the annotation of the tag.</returns>
+    /// <exception cref="System.IO.InvalidDataException">The annotation object is missing or invalid.</exception>
     public static Task<Annotation> GetAnnotationAsync(
         this Tag tag,
         CancellationToken ct = default) =>

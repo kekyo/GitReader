@@ -1,0 +1,140 @@
+﻿////////////////////////////////////////////////////////////////////////////
+//
+// GitReader - Lightweight Git local repository traversal library.
+// Copyright (c) Kouji Matsui (@kozy_kekyo, @kekyo@mi.kekyo.net)
+//
+// Licensed under Apache-v2: https://opensource.org/licenses/Apache-2.0
+//
+////////////////////////////////////////////////////////////////////////////
+
+using GitReader.Primitive;
+using GitReader.Structures;
+using NUnit.Framework;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
+namespace GitReader;
+
+/// <summary>Checks tag identity and resolution independently of the reference backend.</summary>
+public sealed class TagResolutionTests
+{
+    private string path = null!;
+    private Task Git(string args) => TestUtilities.RunGitCommandAsync(path,
+        "-c user.name=Reader -c user.email=test@example.org -c tag.gpgSign=false " + args);
+
+    /// <summary>Creates private, loose objects so a test can remove exactly one.</summary>
+    [SetUp]
+    public async Task Create()
+    {
+        path = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
+        await TestUtilities.RunGitCommandAsync(path, "init");
+        await Git("commit --allow-empty -m initial");
+    }
+
+    /// <summary>Removes the test repository.</summary>
+    [TearDown]
+    public void Remove()
+    {
+        foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+            File.SetAttributes(file, FileAttributes.Normal);
+        Directory.Delete(path, true);
+    }
+
+    private async Task<string> RemoveObjectAsync(string reference)
+    {
+        var oid = (await TestUtilities.RunGitCommandWithOutputAsync(path, "rev-parse " + reference)).Trim();
+        var file = Path.Combine(path, ".git", "objects", oid.Substring(0, 2), oid.Substring(2));
+        File.SetAttributes(file, FileAttributes.Normal);
+        File.Delete(file);
+        return oid;
+    }
+
+    /// <summary>Loading an annotation must not change a tag's collection membership.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task StableIdentity(bool annotated)
+    {
+        await Git(annotated ? "tag -a -m message v1" : "tag v1");
+        await Git("update-ref refs/tags/alias refs/tags/v1");
+        using var first = await Repository.Factory.OpenStructureAsync(path);
+        using var second = await Repository.Factory.OpenStructureAsync(path);
+        using var third = await Repository.Factory.OpenStructureAsync(path);
+        var a = first.Tags["v1"];
+        var b = second.Tags["v1"];
+        var c = third.Tags["v1"];
+        var set = new HashSet<Tag> { a };
+        var map = new Dictionary<Tag, string> { [a] = "v1" };
+        var original = a.GetHashCode();
+        Assert.That(a.Equals(a), Is.True);
+        Assert.That(set.Contains(a), Is.True);
+        if (annotated)
+            await a.GetAnnotationAsync();
+        Assert.That(a.GetHashCode(), Is.EqualTo(original));
+        Assert.That(a.Equals(b) && b.Equals(a), Is.True);
+        Assert.That(b.Equals(c) && a.Equals(c), Is.True);
+        Assert.That(set.Contains(c), Is.True);
+        Assert.That(map[b], Is.EqualTo("v1"));
+        Assert.That(set.Contains(first.Tags["alias"]), Is.False);
+    }
+
+    /// <summary>A ref still exists when its object is missing, but its type cannot be guessed.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task MissingOuter(bool packed)
+    {
+        await Git("tag -a -m tree v1 HEAD^{tree}");
+        if (packed)
+            await Git("pack-refs --all");
+        var missing = await RemoveObjectAsync("refs/tags/v1");
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        foreach (var reference in new[] { await primitive.GetTagReferenceAsync("v1"),
+            (await primitive.GetTagReferencesAsync()).Single() })
+        {
+            Assert.That(reference.ObjectOrCommitHash.ToString(), Is.EqualTo(missing));
+            var error = Assert.ThrowsAsync<InvalidDataException>(async () => await primitive.GetTagAsync(reference));
+            Assert.That(error!.Message, Does.Contain(missing));
+        }
+    }
+
+    /// <summary>Follow each nested tag instead of treating a missing tag as a commit.</summary>
+    [Test]
+    public async Task MissingIntermediate()
+    {
+        await Git("tag -a -m inner inner");
+        await Git("tag -a -m outer outer inner");
+        var missing = await RemoveObjectAsync("refs/tags/inner");
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        var reference = await primitive.GetTagReferenceAsync("outer");
+        var error = Assert.ThrowsAsync<InvalidDataException>(async () => await primitive.GetTagAsync(reference));
+        Assert.That(error!.Message, Does.Contain(missing));
+    }
+
+    /// <summary>The tag header is usable even if its target is no longer local.</summary>
+    [Test]
+    public async Task MissingCommit()
+    {
+        await Git("tag -a -m message v1");
+        var missing = await RemoveObjectAsync("HEAD");
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var tag = repository.Tags["v1"];
+        Assert.That(tag.ObjectHash.ToString(), Is.EqualTo(missing));
+        Assert.That((await tag.GetAnnotationAsync()).Message, Is.EqualTo("message\n"));
+        var error = Assert.ThrowsAsync<InvalidDataException>(async () => await tag.GetCommitAsync());
+        Assert.That(error!.Message, Does.Contain(missing));
+    }
+
+    /// <summary>An unavailable tag object should produce an error identifying the missing ID.</summary>
+    [Test]
+    public async Task MissingAnnotation()
+    {
+        using var repository = await Repository.Factory.OpenStructureAsync(path);
+        var missing = Hash.Parse("1234567890123456789012345678901234567890");
+        var tag = new Tag(new WeakReference(repository), missing, ObjectTypes.Commit,
+            repository.Head!.Head, "gone", null);
+        var error = Assert.ThrowsAsync<InvalidDataException>(async () => await tag.GetAnnotationAsync());
+        Assert.That(error!.Message, Does.Contain(missing.ToString()));
+    }
+}

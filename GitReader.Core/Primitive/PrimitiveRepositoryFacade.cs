@@ -143,9 +143,10 @@ internal static class PrimitiveRepositoryFacade
         if (await RepositoryAccessor.ReadTagAsync(
             repository, tagReference.ObjectOrCommitHash, name, ct) is not { } outer)
         {
-            // Preserve the previous fallback for repositories without local objects.
-            return new PrimitiveTag(
-                tagReference.CommitHash ?? tagReference.ObjectOrCommitHash, ObjectTypes.Commit, name, null, null);
+            // Repositories without local objects can still enumerate references,
+            // but there is no reliable fallback type for a missing object.
+            throw new InvalidDataException(
+                $"Missing tag object: {tagReference.ObjectOrCommitHash} ({name})");
         }
 
         var target = outer;

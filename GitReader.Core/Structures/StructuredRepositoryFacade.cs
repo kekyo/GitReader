@@ -220,7 +220,8 @@ internal static class StructuredRepositoryFacade
 
         var commit = await RepositoryAccessor.ReadCommitAsync(
             repository, commitReference.Hash, ct);
-        return new(rwr, commit!.Value);
+        return new(rwr, commit ?? throw new InvalidDataException(
+            $"Missing commit: {commitReference.Hash}"));
     }
 
     public static async Task<Commit> GetCommitAsync(
@@ -248,7 +249,11 @@ internal static class StructuredRepositoryFacade
                 var t = await RepositoryAccessor.ReadTagAsync(
                     repository, tagHash, tag.Name, ct);
 
-                annotation = new(t!.Value.Tagger, t!.Value.Message);
+                if (t is not { } value || value.Message == null)
+                {
+                    throw new InvalidDataException($"Missing tag object: {tagHash} ({tag.Name})");
+                }
+                annotation = new(value.Tagger, value.Message);
                 Interlocked.CompareExchange(ref tag.annotation, annotation, null);
             }
             else
