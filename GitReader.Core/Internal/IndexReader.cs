@@ -40,8 +40,9 @@ internal sealed class PackIndex
         // Hash is a packed, byte-for-byte copy of the ID. Taking the address
         // of this local value avoids allocating a HashCode array per lookup.
         var key = (byte*)&hash;
-        var lo = bounds[key[0]];
-        var hi = bounds[key[0] + 1];
+        var prefix = bounds.Length == 257 ? key[0] : (key[0] << 8) | key[1];
+        var lo = bounds[prefix];
+        var hi = bounds[prefix + 1];
         while (lo < hi)
         {
             var mid = lo + (hi - lo) / 2;
@@ -79,6 +80,45 @@ internal sealed class PackIndex
 
 internal static class IndexReader
 {
+    private const int twoBytePrefixCount = 1 << 16;
+
+    // For large packs, narrow the binary search to the first two bytes.
+    // The extra 256 KiB is independent of the number of objects.
+    private static unsafe int[]? ExpandFanout(byte[][] ids, int[] bounds, CancellationToken ct)
+    {
+        var result = new int[twoBytePrefixCount + 1];
+        var prefix = 0;
+        var index = 0;
+        foreach (var block in ids)
+        {
+            ct.ThrowIfCancellationRequested();
+            // Each block contains whole IDs, including the final block.
+            fixed (byte* start = block)
+            {
+                var end = start + block.Length;
+                for (var p = start; p < end; p += Hash.Size)
+                {
+                    var next = (p[0] << 8) | p[1];
+                    if (next < prefix)
+                        return null;
+                    while (prefix < next)
+                        result[++prefix] = index;
+                    index++;
+                }
+            }
+        }
+        while (prefix < twoBytePrefixCount)
+            result[++prefix] = index;
+
+        // Every 256th boundary must agree with the on-disk fanout.
+        for (var i = 1; i <= 256; i++)
+        {
+            if (result[i << 8] != bounds[i])
+                return null;
+        }
+        return result;
+    }
+
     internal static uint UInt32(byte[] bytes, int offset) =>
         ((uint)bytes[offset] << 24) | ((uint)bytes[offset + 1] << 16) |
         ((uint)bytes[offset + 2] << 8) | bytes[offset + 3];
@@ -150,14 +190,25 @@ internal static class IndexReader
             ids[i] = block;
         }
 
-        byte Prefix(int index) =>
-            ids[index / PackIndex.IdsPerBlock][index % PackIndex.IdsPerBlock * Hash.Size];
-
-        for (var i = 0; i < 256; i++)
+        // Only expand if there is at least one object per prefix on average.
+        if (count >= twoBytePrefixCount)
         {
-            if (bounds[i] != bounds[i + 1] &&
-                (Prefix(bounds[i]) != i || Prefix(bounds[i + 1] - 1) != i))
+            if (ExpandFanout(ids, bounds, ct) is { } expanded)
+                bounds = expanded;
+            else
                 Throw(6);
+        }
+        else
+        {
+            byte Prefix(int index) =>
+                ids[index / PackIndex.IdsPerBlock][index % PackIndex.IdsPerBlock * Hash.Size];
+
+            for (var i = 0; i < 256; i++)
+            {
+                if (bounds[i] != bounds[i + 1] &&
+                    (Prefix(bounds[i]) != i || Prefix(bounds[i + 1] - 1) != i))
+                    Throw(6);
+            }
         }
 
         // Pack lookup needs no CRC32 values. A sequential file system must

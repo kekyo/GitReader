@@ -161,6 +161,7 @@ public sealed class PackLookupTests
     }
 
     /// <summary>Resolve boundary and shared-prefix IDs, including indirect 64-bit offsets.</summary>
+    /// <param name="shortReads">Use a sequential stream returning partial reads.</param>
     [TestCase(false)]
     [TestCase(true)]
     public async Task PackOffsets(bool shortReads)
@@ -183,8 +184,10 @@ public sealed class PackLookupTests
     }
 
     /// <summary>One fanout range can span multiple ID buffers.</summary>
-    [Test]
-    public async Task LargeBucket()
+    /// <param name="invalid">A descending two-byte prefix must not yield a searchable index.</param>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task LargeBucket(bool invalid)
     {
         const int count = 65537;
         var data = new byte[1032 + count * 28 + 40];
@@ -202,13 +205,51 @@ public sealed class PackLookupTests
             data[pos + 2] = (byte)i;
             data[1032 + count * 24 + i * 4 + 3] = (byte)(12 + i % 200);
         }
+        if (invalid)
+            data[1032 + 32768 * 20 + 1] = 1;
         var fs = new PackFiles { Index = new MemoryStream(data) };
+        if (invalid)
+        {
+            Assert.ThrowsAsync<InvalidDataException>(async () =>
+                await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default));
+            return;
+        }
         var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
         foreach (var i in new[] { 0, 1, 32768, 65534, 65535, 65536 })
         {
             Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20), out var offset), Is.True);
             Assert.That(offset, Is.EqualTo(12 + i % 200));
         }
+        Assert.That(index.TryGetValue(Id(1, 0), out _), Is.False);
+        Assert.That(index.TryGetValue(Id(255, 255), out _), Is.False);
+    }
+
+    /// <summary>Resolve the full range of two-byte prefixes at the expansion threshold.</summary>
+    [Test]
+    public async Task TwoBytePrefixes()
+    {
+        const int count = 65536;
+        var data = new byte[1032 + count * 28 + 40];
+        Array.Copy(IndexBytes(), data, 8);
+        for (var i = 0; i < 256; i++)
+        {
+            data[8 + i * 4 + 1] = (byte)((i + 1) >> 8);
+            data[8 + i * 4 + 2] = (byte)(i + 1);
+        }
+        for (var i = 0; i < count; i++)
+        {
+            data[1032 + i * 20] = (byte)(i >> 8);
+            data[1032 + i * 20 + 1] = (byte)i;
+            data[1032 + count * 24 + i * 4 + 3] = (byte)(12 + i % 200);
+        }
+        var fs = new PackFiles { Index = new MemoryStream(data) };
+        var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
+        foreach (var i in new[] { 0, 1, 255, 256, 32767, 32768, 65535 })
+        {
+            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20), out var offset), Is.True);
+            Assert.That(offset, Is.EqualTo(12 + i % 200));
+        }
+        Assert.That(index.TryGetValue(Id(255, 1), out _), Is.False);
     }
 
     /// <summary>An empty pack has no offsets in any bucket.</summary>
@@ -223,6 +264,8 @@ public sealed class PackLookupTests
     }
 
     /// <summary>Invalid search ranges or large-offset references cannot be published.</summary>
+    /// <param name="position">Position of the corrupted byte.</param>
+    /// <param name="value">Replacement byte.</param>
     [TestCase(8 + 3, 2)] // Decreasing fanout
     [TestCase(8 + 128 * 4 + 3, 3)] // Wrong boundary for 0x80
     [TestCase(8 + 255 * 4, 255)] // Count would overflow a byte array of offsets
@@ -237,6 +280,7 @@ public sealed class PackLookupTests
     }
 
     /// <summary>A partial ID, offset or large-offset table is an invalid index.</summary>
+    /// <param name="length">Length of the truncated file.</param>
     [TestCase(1032 + 5 * 20 - 1)]
     [TestCase(1032 + 5 * 24 - 1)]
     [TestCase(1032 + 5 * 28 - 1)]
