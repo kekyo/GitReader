@@ -45,11 +45,24 @@ internal static class TagBenchmark
             long openHeap = 0;
             var size = GC.GetTotalAllocatedBytes(true);
             var start = Stopwatch.GetTimestamp();
-            if (mode is "refs" or "lookup" or "resolve" or "related")
+            if (mode is "refs" or "lookup" or "resolve" or "related" or "branches" or "reflog" or "blob")
             {
                 using var repository = await Repository.Factory.OpenPrimitiveAsync(path, fs, scope);
                 switch (mode)
                 {
+                    case "branches":
+                        result = (await repository.GetBranchHeadReferencesAsync()).Length;
+                        break;
+                    case "reflog":
+                        var current = await repository.GetCurrentHeadReferenceAsync();
+                        result = (await repository.GetRelatedReflogsAsync(current!.Value)).Length;
+                        break;
+                    case "blob":
+                        var blob = await repository.GetTagReferenceAsync(name!);
+                        using (var stream = await repository.OpenBlobAsync(blob.ObjectOrCommitHash))
+                        using (var text = new StreamReader(stream))
+                            result = (await text.ReadToEndAsync()).Length;
+                        break;
                     case "refs":
                         result = (await repository.GetTagReferencesAsync()).Length;
                         break;
@@ -117,7 +130,7 @@ internal static class TagBenchmark
                             result = commits.Sum(c => c.Tags.Count);
                             break;
                         default:
-                            throw new ArgumentException("Use refs, lookup, resolve, related, open, one, first, repeat, all, inverse, again, history or lifetime.");
+                            throw new ArgumentException("Use refs, lookup, resolve, related, branches, reflog, blob, open, one, first, repeat, all, inverse, again, history or lifetime.");
                     }
                     elapsed = Stopwatch.GetTimestamp() - start;
                     allocated = GC.GetTotalAllocatedBytes(true) - size;
