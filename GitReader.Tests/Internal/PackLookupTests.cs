@@ -34,6 +34,7 @@ public sealed class PackLookupTests
         public bool CancelNext;
         public bool HeadersOnly;
         public byte[]? InvalidHeader;
+        public Stream? Index;
 
         public async Task<string[]> GetFilesAsync(string path, string match, CancellationToken ct)
         {
@@ -58,6 +59,8 @@ public sealed class PackLookupTests
 
         public Task<Stream> OpenAsync(string path, bool seekable, CancellationToken ct)
         {
+            if (Index != null && path.EndsWith(".idx", StringComparison.Ordinal))
+                return Task.FromResult(Index);
             if (LoseNextIndex && path.EndsWith(".idx", StringComparison.Ordinal))
             {
                 LoseNextIndex = false;
@@ -98,6 +101,132 @@ public sealed class PackLookupTests
             }
             return base.ReadAsync(buffer, offset, Math.Min(count, 3), ct);
         }
+    }
+
+    private static Hash Id(byte first, byte last)
+    {
+        var bytes = new byte[20];
+        bytes[0] = first;
+        bytes[19] = last;
+        return new Hash(bytes);
+    }
+
+    // Five sorted IDs, including two that differ only in the last byte.
+    // Large offsets are deliberately referenced in reverse order.
+    private static byte[] IndexBytes()
+    {
+        var data = new byte[8 + 256 * 4 + 5 * 28 + 2 * 8 + 40];
+        byte[] header = [0xff, 0x74, 0x4f, 0x63, 0, 0, 0, 2];
+        header.CopyTo(data, 0);
+        for (var i = 0; i < 256; ++i)
+            data[8 + i * 4 + 3] = (byte)(i < 0x80 ? 1 : i < 0xff ? 4 : 5);
+        Hash[] ids = [Id(0, 1), Id(0x80, 0), Id(0x80, 2), Id(0x80, 255), Id(255, 255)];
+        for (var i = 0; i < ids.Length; ++i)
+            ids[i].HashCode.CopyTo(data, 1032 + i * 20);
+        byte[] offsets = [
+            0, 0, 0, 12, 0x80, 0, 0, 1, 0x7f, 255, 255, 255,
+            0x80, 0, 0, 0, 0, 1, 2, 3,
+            0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4
+        ];
+        offsets.CopyTo(data, 1032 + 5 * 24);
+        return data;
+    }
+
+    private sealed class ShortIndex(byte[] data) : MemoryStream(data)
+    {
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) =>
+            base.ReadAsync(buffer, offset, Math.Min(count, 7), ct);
+    }
+
+    /// <summary>Resolve boundary and shared-prefix IDs, including indirect 64-bit offsets.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task PackOffsets(bool shortReads)
+    {
+        var data = IndexBytes();
+        var fs = new PackFiles { Index = shortReads ? new ShortIndex(data) : new MemoryStream(data) };
+        var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
+        void Check(Hash id, ulong expected)
+        {
+            Assert.That(index.TryGetValue(id, out var entry), Is.True);
+            Assert.That(entry.Offset, Is.EqualTo(expected));
+        }
+        Check(Id(0, 1), 12);
+        Check(Id(0x80, 0), 0x300000004);
+        Check(Id(0x80, 2), 0x7fffffff);
+        Check(Id(0x80, 255), 0x100000002);
+        Check(Id(255, 255), 0x10203);
+        foreach (var missing in new[] { Id(0, 0), Id(1, 1), Id(0x80, 1), Id(254, 255), Id(255, 254) })
+            Assert.That(index.TryGetValue(missing, out _), Is.False);
+    }
+
+    /// <summary>One fanout range can span multiple ID buffers.</summary>
+    [Test]
+    public async Task LargeBucket()
+    {
+        const int count = 65537;
+        var data = new byte[1032 + count * 28 + 40];
+        Array.Copy(IndexBytes(), data, 8);
+        for (var i = 0; i < 256; i++)
+        {
+            data[8 + i * 4 + 1] = 1;
+            data[8 + i * 4 + 3] = 1;
+        }
+        for (var i = 0; i < count; i++)
+        {
+            var pos = 1032 + i * 20 + 17;
+            data[pos] = (byte)(i >> 16);
+            data[pos + 1] = (byte)(i >> 8);
+            data[pos + 2] = (byte)i;
+            data[1032 + count * 24 + i * 4 + 3] = (byte)(12 + i % 200);
+        }
+        var fs = new PackFiles { Index = new MemoryStream(data) };
+        var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
+        foreach (var i in new[] { 0, 1, 32768, 65534, 65535, 65536 })
+        {
+            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20), out var entry), Is.True);
+            Assert.That(entry.Offset, Is.EqualTo(12 + i % 200));
+        }
+    }
+
+    /// <summary>An empty pack has no offsets in any bucket.</summary>
+    [Test]
+    public async Task EmptyPack()
+    {
+        var data = new byte[1032 + 40];
+        Array.Copy(IndexBytes(), data, 8);
+        var fs = new PackFiles { Index = new MemoryStream(data) };
+        var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
+        Assert.That(index.TryGetValue(Id(255, 255), out _), Is.False);
+    }
+
+    /// <summary>Invalid search ranges or large-offset references cannot be published.</summary>
+    [TestCase(8 + 3, 2)] // Decreasing fanout
+    [TestCase(8 + 128 * 4 + 3, 3)] // Wrong boundary for 0x80
+    [TestCase(8 + 255 * 4, 255)] // Count would overflow a byte array of offsets
+    [TestCase(1032 + 5 * 24 + 7, 2)] // Beyond the two large offsets
+    public void InvalidPackIndex(int position, byte value)
+    {
+        var data = IndexBytes();
+        data[position] = value;
+        var fs = new PackFiles { Index = new MemoryStream(data) };
+        Assert.ThrowsAsync<InvalidDataException>(async () =>
+            await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default));
+    }
+
+    /// <summary>A partial ID, offset or large-offset table is an invalid index.</summary>
+    [TestCase(1032 + 5 * 20 - 1)]
+    [TestCase(1032 + 5 * 24 - 1)]
+    [TestCase(1032 + 5 * 28 - 1)]
+    [TestCase(1032 + 5 * 28 + 16 - 1)]
+    public void TruncatedPackIndex(int length)
+    {
+        var fs = new PackFiles { Index = new ShortIndex(IndexBytes().Take(length).ToArray()) };
+        Assert.ThrowsAsync<InvalidDataException>(async () =>
+            await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default));
     }
 
     /// <summary>Type lookup follows both kinds of delta through short header reads.</summary>

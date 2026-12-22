@@ -206,10 +206,10 @@ internal sealed class ObjectAccessor : IDisposable
     private sealed class IndexEntry
     {
         public readonly string PackPath;
-        public readonly Dictionary<Hash, ObjectEntry> ObjectEntries;
+        public readonly PackIndex ObjectEntries;
 
         public IndexEntry(
-            string packPath, Dictionary<Hash, ObjectEntry> entries)
+            string packPath, PackIndex entries)
         {
             this.PackPath = packPath;
             this.ObjectEntries = entries;
