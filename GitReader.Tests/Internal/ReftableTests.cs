@@ -55,6 +55,20 @@ public sealed class ReftableTests
         Assert.That(stack.ReadReflog("refs/stash"), Has.Length.EqualTo(2));
     }
 
+    [Test]
+    public async Task CheckVersionTwoHashIdentifier()
+    {
+        // Git 2.98.0 writes v2 for SHA-256. This unborn HEAD contains no
+        // object IDs, so only the hash identifiers and footer CRC differ
+        // in the SHA-1 fixture, verified with git refs verify.
+        var path = RepositoryTestsSetUp.GetBasePath("reftable-v2");
+        var stack = await ReadAsync(Path.Combine(path, "sha1"));
+        Assert.That(stack.References["HEAD"].Target, Is.EqualTo("refs/heads/custom"));
+        var error = Assert.ThrowsAsync<InvalidDataException>(async () =>
+            await ReadAsync(Path.Combine(path, "sha256")));
+        Assert.That(error!.Message, Does.Contain("SHA-1"));
+    }
+
     [TestCase(0)]   // Magic
     [TestCase(4)]   // Version
     [TestCase(27)]  // Length
