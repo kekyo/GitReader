@@ -31,6 +31,7 @@ public sealed class RepositoryFormatTests
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=files")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=sha\\\n1")]
     [TestCase("[core]\nrepositoryFormatVersion=0\n[extensions]\npreciousObjects=true\nunknown=unused")]
+    [TestCase("[core]\nrepositoryFormatVersion=0\n[extensions \"future\"]\nunknown=unused")]
     [TestCase("[extensions]\nobjectformat = \"sha1\" # comment\nrefStorage=files\n[core]\nrepositoryformatversion=1")]
     public async Task ReadUnbornRepository(string config)
     {
@@ -47,6 +48,8 @@ public sealed class RepositoryFormatTests
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=other", "refstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=files:///somewhere", "refstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nfuture=yes", "future")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[Extensions \"future\"]\nexample=yes", "extensions.future.example")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions.future]\nexample=yes", "extensions.future.example")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=other", "objectstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions] # [ignored]\nobjectFormat=sha256", "objectformat")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=files:///other", "objectstorage")]

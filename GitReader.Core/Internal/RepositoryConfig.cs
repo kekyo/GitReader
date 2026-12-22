@@ -55,8 +55,20 @@ internal sealed class RepositoryConfig
                 var header = line.Substring(1, end - 1).Trim();
                 var quote = header.IndexOf('"');
                 section = header.ToLowerInvariant();
-                remote = quote >= 0 && section.Substring(0, quote).Trim() == "remote" ?
-                    ParseValue(header.Substring(quote)) : null;
+                remote = null;
+                if (quote >= 0)
+                {
+                    var name = section.Substring(0, quote).Trim();
+                    if (name == "remote")
+                    {
+                        remote = ParseValue(header.Substring(quote));
+                    }
+                    else if (name == "extensions")
+                    {
+                        // Git checks subsection keys as extensions.<subsection>.<key>.
+                        section = "extensions." + ParseValue(header.Substring(quote));
+                    }
+                }
                 line = line.Substring(end + 1).TrimStart();
             }
             if (line.Length == 0 || line[0] == '#' || line[0] == ';')
@@ -74,7 +86,8 @@ internal sealed class RepositoryConfig
                     config.remotes.Add(remote, ParseValue(line.Substring(separator + 1)));
                 }
             }
-            else if (section == "extensions" || (section == "core" && key == "repositoryformatversion"))
+            else if (section == "extensions" || section.StartsWith("extensions.", StringComparison.Ordinal) ||
+                (section == "core" && key == "repositoryformatversion"))
             {
                 var name = section + "." + key;
                 var value = separator < 0 ? null : ParseValue(line.Substring(separator + 1));
