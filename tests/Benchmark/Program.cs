@@ -67,6 +67,13 @@ public class Program
 {
     public static void Main(string[] args)
     {
+#if NET10_0_OR_GREATER
+        if (args is ["--tags", .. var options])
+        {
+            TagBenchmark.RunAsync(options).GetAwaiter().GetResult();
+            return;
+        }
+#endif
         if (args is [ var repoPath])
         {
             args = new[] { "--filter", "*GitRepo*", "--envVars", $"GIT_PATH:{repoPath}" };
