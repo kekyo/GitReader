@@ -47,13 +47,13 @@ public static class TreeExport
     public static async Task ExportAsync(this Commit commit, string path, long maxBytes, CancellationToken ct = default)
     {
         ct.ThrowIfCancellationRequested();
-        var (repository, root) = commit.TreeSource;
+        var repository = commit.Owner;
         var target = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         if ((target + Path.DirectorySeparatorChar).StartsWith(repository.GitPath + Path.DirectorySeparatorChar,
             StringComparison.OrdinalIgnoreCase))
             throw new IOException("Cannot export into Git metadata.");
         using var stage = new NewDirectory(path);
-        await WriteAsync(repository, root, stage.Root, maxBytes, ct);
+        await WriteAsync(repository, commit.TreeHash, stage.Root, maxBytes, ct);
         stage.Publish(ct);
     }
 

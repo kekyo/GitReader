@@ -30,8 +30,8 @@ public sealed class Commit :
     private readonly string message;
     private readonly Hash treeRoot;
 
-    internal (StructuredRepository Repository, Hash Root) TreeSource =>
-        (StructuredRepository.FromReference(this.rwr), this.treeRoot);
+    internal StructuredRepository Owner => StructuredRepository.FromReference(this.rwr);
+    internal Hash TreeHash => this.treeRoot;
 
     private ReadOnlyArray<Branch>? branches;
     private ReadOnlyArray<Tag>? tags;
