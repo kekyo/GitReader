@@ -18,7 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GitReader\GitReader.csproj" />
-    <ProjectReference Include="../GitReader.Fetch/GitReader.Fetch.csproj" />
+    <ProjectReference Include="..\GitReader.Fetch\GitReader.Fetch.csproj" />
   </ItemGroup>
 
   <ItemGroup>

@@ -8,6 +8,7 @@ Lightweight Git local repository traversal library.
 
 [![Project Status: Active – The project has reached a stable, usable state and is being actively developed.](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
 [![NuGet GitReader](https://img.shields.io/nuget/v/GitReader.svg?style=flat)](https://www.nuget.org/packages/GitReader)
+[![NuGet GitReader.Fetch](https://img.shields.io/nuget/v/GitReader.Fetch.svg?style=flat)](https://www.nuget.org/packages/GitReader.Fetch)
 
 ----
 
@@ -62,6 +63,7 @@ It has the following features:
 * Only contains 100% managed code. Independent of any external libraries other than the BCL and its compliant libraries.
 * Reliable zlib decompression using the .NET standard deflate implementation.
 * Also supports repositories using the Git 3 'reftable' format.
+* You can also use `GitReader.Fetch` to perform a simple clone.
 
 This library was designed from the ground up to replace `libgit2sharp`, on which [RelaxVersioner](https://github.com/kekyo/CenterCLR.RelaxVersioner) depended.
 It primarily fits the purpose of easily extracting commit information from a Git repository.
@@ -635,6 +637,29 @@ if (await repository.GetCommitAsync(
     }
 }
 ```
+
+----
+
+## Clone and fetch with GitReader.Fetch
+
+Add [GitReader.Fetch](https://www.nuget.org/packages/GitReader.Fetch) NuGet package to clone repositories over HTTP or HTTPS without installing the Git command-line client.
+The server must support Git protocol v2 over Smart HTTP. Choose a destination directory that does not yet exist.
+
+```csharp
+using System;
+using GitReader;
+using GitReader.Fetch;
+
+var url = new Uri("https://github.com/kekyo/GitReader.git");
+var path = "./GitReader-clone";
+using var repository = await Repository.Factory.CloneStructureAsync(url, path);
+Console.WriteLine(repository.Head?.Name);
+```
+
+By default, GitReader.Fetch skips checkout. To check out the files, pass `new CloneOptions { Checkout = true }` as the third argument to `CloneStructureAsync`.
+
+You can use `await Repository.Factory.FetchAsync(path)` only on repositories cloned with GitReader.Fetch.
+It leaves local branches and working files unchanged. Reopen the repository to read the updated remote-tracking branches.
 
 ----
 

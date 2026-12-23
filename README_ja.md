@@ -8,6 +8,7 @@
 
 [![Project Status: Active – The project has reached a stable, usable state and is being actively developed.](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
 [![NuGet GitReader](https://img.shields.io/nuget/v/GitReader.svg?style=flat)](https://www.nuget.org/packages/GitReader)
+[![NuGet GitReader.Fetch](https://img.shields.io/nuget/v/GitReader.Fetch.svg?style=flat)](https://www.nuget.org/packages/GitReader.Fetch)
 
 ----
 
@@ -59,6 +60,7 @@ if (repository.Head is { } head)
 * 100%マネージドコードのみ。BCLとその準拠ライブラリ以外の外部ライブラリに依存しない。
 * .NET標準のdeflate実装を使用した、信頼性の高いzlib解凍。
 * Git 3の 'reftable' 形式のリポジトリにも対応。
+* 簡易cloneを実現する、 `GitReader.Fetch` も使用可能。
 
 このライブラリは、[RelaxVersioner](https://github.com/kekyo/CenterCLR.RelaxVersioner) が依存していた
 `libgit2sharp` を置き換えるために、フルスクラッチで設計されました。
@@ -85,7 +87,7 @@ GitReaderには、高レベルインターフェースとプリミティブイ�
   Gitの内部構造を知らなくても容易に扱えます。ブランチ、タグ、コミット情報の取得や、ファイル(Blob)の読み取りが簡単です。
 * プリミティブインターフェースは、Gitリポジトリの内部構造を、ほぼそのまま公開するインターフェースです。
   Gitの内部構造を知っていれば扱いやすく、非同期処理で高性能を発揮します。
-  
+
 ### サンプルコード
 
 総合的なサンプルコードは、 [サンプルディレクトリ](./samples) に存在します。
@@ -623,6 +625,29 @@ if (await repository.GetCommitAsync(
     }
 }
 ```
+  
+----
+
+## GitReader.Fetch でリモートリポジトリを取得
+
+NuGetパッケージ [GitReader.Fetch](https://www.nuget.org/packages/GitReader.Fetch) を追加すると、Gitコマンドを使わずにHTTP/HTTPS経由でリポジトリをクローンできます。
+接続先にはGitプロトコルv2に対応したSmart HTTPサーバーが必要です。クローン先にはまだ存在しないディレクトリを指定します。
+
+```csharp
+using System;
+using GitReader;
+using GitReader.Fetch;
+
+var url = new Uri("https://github.com/kekyo/GitReader.git");
+var path = "./GitReader-clone";
+using var repository = await Repository.Factory.CloneStructureAsync(url, path);
+Console.WriteLine(repository.Head?.Name);
+```
+
+既定では作業ファイルを展開しません。チェックアウトするには、`CloneStructureAsync` の第3引数に `new CloneOptions { Checkout = true }` を指定します。
+
+`await Repository.Factory.FetchAsync(path)` で差分を取得できるのは、GitReader.Fetchでクローンしたリポジトリだけです。
+ローカルブランチと作業ファイルは変わりません。リポジトリを開き直すと、更新後のリモート追跡ブランチを参照できます。
 
 ----
 
