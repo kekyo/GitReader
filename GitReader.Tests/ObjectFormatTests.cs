@@ -90,6 +90,19 @@ public sealed class ObjectFormatTests(ObjectFormat format)
         Assert.That(await high.GetCommitAsync(Hash.Zero(format)), Is.Null);
     }
 
+    /// <summary>Git also writes peeled IDs for tag objects outside refs/tags.</summary>
+    [Test]
+    public async Task PackedTagOutsideTagNamespace()
+    {
+        await Git("update-ref refs/review/release refs/tags/release");
+        await Git("pack-refs --all");
+        using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        var tag = (await repository.GetTagReferencesAsync()).Single();
+        Assert.That(tag.Name, Is.EqualTo("release"));
+        Assert.That(tag.ObjectOrCommitHash, Is.EqualTo(await Id("release")));
+        Assert.That(tag.CommitHash, Is.EqualTo(await Id("HEAD")));
+    }
+
     /// <summary>Reject a commit whose tree name belongs to the other object format.</summary>
     [Test]
     public async Task InvalidTreeId()
