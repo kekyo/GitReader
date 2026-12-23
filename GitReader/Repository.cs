@@ -104,6 +104,7 @@ public abstract class Repository : IDisposable
     /// <param name="objectId">The hash of the object to open.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns an ObjectStreamResult containing the stream and object type.</returns>
+    /// <exception cref="System.IO.InvalidDataException">The object could not be found.</exception>
     [EditorBrowsable(EditorBrowsableState.Advanced)]
     public Task<ObjectStreamResult> OpenRawObjectStreamAsync(
         Hash objectId,

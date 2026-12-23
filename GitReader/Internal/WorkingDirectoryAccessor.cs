@@ -10,11 +10,11 @@
 using GitReader.Collections;
 using GitReader.IO;
 using GitReader.Primitive;
+using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Threading;
-using System;
+using System.Threading.Tasks;
 
 namespace GitReader.Internal;
 
@@ -120,7 +120,7 @@ internal static class WorkingDirectoryAccessor
                 // If .gitignore cannot be read, continue with parent filter
                 candidateGlobFilter = parentGlobFilter;
             }
-            
+
             // Scan directory entries
             var entries = await context.Repository.fileSystem.GetDirectoryEntriesAsync(currentPath, context.CancellationToken);
 

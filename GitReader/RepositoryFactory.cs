@@ -31,6 +31,10 @@ public sealed class RepositoryFactory
     /// <param name="path">The path to the repository.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a PrimitiveRepository instance.</returns>
+    /// <exception cref="System.ArgumentException">No Git repository was found at or above the specified path.</exception>
+    /// <exception cref="System.NotSupportedException">The repository uses an unsupported format.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The repository configuration is invalid.</exception>
+    /// <exception cref="System.OperationCanceledException">The operation was canceled.</exception>
     public Task<PrimitiveRepository> OpenPrimitiveAsync(
         string path, CancellationToken ct = default) =>
         this.OpenPrimitiveAsync(
@@ -43,6 +47,10 @@ public sealed class RepositoryFactory
     /// <param name="fileSystem">The file system implementation to use.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a PrimitiveRepository instance.</returns>
+    /// <exception cref="System.ArgumentException">No Git repository was found at or above the specified path.</exception>
+    /// <exception cref="System.NotSupportedException">The repository uses an unsupported format.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The repository configuration is invalid.</exception>
+    /// <exception cref="System.OperationCanceledException">The operation was canceled.</exception>
     public Task<PrimitiveRepository> OpenPrimitiveAsync(
         string path, IFileSystem fileSystem, CancellationToken ct = default) =>
         this.OpenPrimitiveAsync(
@@ -56,6 +64,10 @@ public sealed class RepositoryFactory
     /// <param name="concurrentScope">Concurrent scope.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a PrimitiveRepository instance.</returns>
+    /// <exception cref="System.ArgumentException">No Git repository was found at or above the specified path.</exception>
+    /// <exception cref="System.NotSupportedException">The repository uses an unsupported format.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The repository configuration is invalid.</exception>
+    /// <exception cref="System.OperationCanceledException">The operation was canceled.</exception>
     public async Task<PrimitiveRepository> OpenPrimitiveAsync(
         string path, IFileSystem fileSystem, IConcurrentScope concurrentScope, CancellationToken ct = default)
     {
@@ -73,6 +85,10 @@ public sealed class RepositoryFactory
     /// <param name="path">The path to the repository.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a StructuredRepository instance.</returns>
+    /// <exception cref="System.ArgumentException">No Git repository was found at or above the specified path.</exception>
+    /// <exception cref="System.NotSupportedException">The repository uses an unsupported format.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The repository configuration is invalid.</exception>
+    /// <exception cref="System.OperationCanceledException">The operation was canceled.</exception>
     public Task<StructuredRepository> OpenStructureAsync(
         string path, CancellationToken ct = default) =>
         this.OpenStructureAsync(
@@ -85,6 +101,10 @@ public sealed class RepositoryFactory
     /// <param name="fileSystem">The file system implementation to use.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a StructuredRepository instance.</returns>
+    /// <exception cref="System.ArgumentException">No Git repository was found at or above the specified path.</exception>
+    /// <exception cref="System.NotSupportedException">The repository uses an unsupported format.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The repository configuration is invalid.</exception>
+    /// <exception cref="System.OperationCanceledException">The operation was canceled.</exception>
     public Task<StructuredRepository> OpenStructureAsync(
         string path, IFileSystem fileSystem, CancellationToken ct = default) =>
         this.OpenStructureAsync(
@@ -98,6 +118,10 @@ public sealed class RepositoryFactory
     /// <param name="concurrentScope">Concurrent scope.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a StructuredRepository instance.</returns>
+    /// <exception cref="System.ArgumentException">No Git repository was found at or above the specified path.</exception>
+    /// <exception cref="System.NotSupportedException">The repository uses an unsupported format.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The repository configuration is invalid.</exception>
+    /// <exception cref="System.OperationCanceledException">The operation was canceled.</exception>
     public async Task<StructuredRepository> OpenStructureAsync(
         string path, IFileSystem fileSystem, IConcurrentScope concurrentScope, CancellationToken ct = default)
     {

@@ -8,10 +8,10 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using GitReader.Collections;
-using GitReader.IO;
 using GitReader.Internal;
-using System.Linq;
+using GitReader.IO;
 using System;
+using System.Linq;
 
 namespace GitReader.Primitive;
 
@@ -140,13 +140,13 @@ public readonly struct PrimitiveCommit : IEquatable<PrimitiveCommit>
         commit.Hash;
 
     /// <summary>
-    /// Cracks the message of the specified commit into its subject and body.
+    /// Splits the commit message into its subject and body.
     /// </summary>
     /// <param name="subject">The subject of the commit message.</param>
     /// <param name="body">The body of the commit message.</param>
     /// <remarks>
-    /// The subject line is the first line of the commit message. It is nearly as git command `git log --format=%s`.
-    /// The body is the rest of the commit message after the first blank line. It is nearly as git command `git log --format=%b`.
+    /// The subject joins the lines of the first paragraph with spaces, as in <c>git log --format=%s</c>.
+    /// The body follows the first blank line and is otherwise empty, as in <c>git log --format=%b</c>.
     /// </remarks>
     public void CrackMessage(
         out string subject,
@@ -154,12 +154,12 @@ public readonly struct PrimitiveCommit : IEquatable<PrimitiveCommit>
         Utilities.CrackGitMessage(this.Message, out subject, out body);
 
     /// <summary>
-    /// Cracks the message of the specified commit into its subject and body.
+    /// Splits the commit message into its subject and body.
     /// </summary>
     /// <returns>A PairResult containing the subject and body of the commit message.</returns>
     /// <remarks>
-    /// The subject line is the first line of the commit message. It is nearly as git command `git log --format=%s`.
-    /// The body is the rest of the commit message after the first blank line. It is nearly as git command `git log --format=%b`.
+    /// The subject joins the lines of the first paragraph with spaces, as in <c>git log --format=%s</c>.
+    /// The body follows the first blank line and is otherwise empty, as in <c>git log --format=%b</c>.
     /// </remarks>
     public PairResult<string, string> CrackMessage()
     {

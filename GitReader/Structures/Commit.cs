@@ -37,12 +37,12 @@ public sealed class Commit :
     /// The hash identifier of this commit.
     /// </summary>
     public readonly Hash Hash;
-    
+
     /// <summary>
     /// The author of this commit.
     /// </summary>
     public readonly Signature Author;
-    
+
     /// <summary>
     /// The committer of this commit.
     /// </summary>
@@ -63,10 +63,10 @@ public sealed class Commit :
     }
 
     /// <summary>
-    /// Gets the subject line of the commit message (first line).
+    /// Gets the first paragraph of the commit message as a single line.
     /// </summary>
     /// <remarks>
-    /// The subject line is the first line of the commit message. It is nearly as git command `git log --format=%s`.
+    /// Lines before the first blank line are joined with spaces, as in <c>git log --format=%s</c>.
     /// </remarks>
     public string Subject
     {
@@ -81,7 +81,7 @@ public sealed class Commit :
     /// Gets the body of the commit message (everything after the first blank line).
     /// </summary>
     /// <remarks>
-    /// The body is the rest of the commit message after the first blank line. It is nearly as git command `git log --format=%b`.
+    /// The body is empty if the message has no blank line, as in <c>git log --format=%b</c>.
     /// </remarks>
     public string Body
     {
@@ -186,10 +186,12 @@ public sealed class Commit :
         $"{this.Hash}: {this.Author}: {this.Subject.Replace('\n', ' ')}";
 
     /// <summary>
-    /// Gets the primary parent commit of the specified commit.
+    /// Gets the first parent of this commit.
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>A task that returns the primary parent commit, or null if it has no parents.</returns>
+    /// <returns>The first parent, or null if this commit has no parents.</returns>
+    /// <exception cref="InvalidOperationException">Reading the parent requires a repository that is no longer available.</exception>
+    /// <exception cref="InvalidDataException">The first parent is missing or invalid.</exception>
     public async Task<Commit?> GetPrimaryParentCommitAsync(
         CancellationToken ct = default)
     {
@@ -213,6 +215,8 @@ public sealed class Commit :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns an array of parent commits.</returns>
+    /// <exception cref="InvalidOperationException">The repository is no longer available.</exception>
+    /// <exception cref="InvalidDataException">A parent commit is missing or invalid.</exception>
     public Task<Commit[]> GetParentCommitsAsync(
         CancellationToken ct = default)
     {
@@ -235,6 +239,8 @@ public sealed class Commit :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the tree root of the commit.</returns>
+    /// <exception cref="InvalidOperationException">The repository is no longer available.</exception>
+    /// <exception cref="InvalidDataException">A tree is missing or invalid.</exception>
     public async Task<TreeRoot> GetTreeRootAsync(
         CancellationToken ct = default)
     {
@@ -301,11 +307,10 @@ public sealed class Commit :
     /// <param name="hash">The commit hash.</param>
     /// <param name="author">The author signature.</param>
     /// <param name="committer">The committer signature.</param>
-    /// <param name="subject">The commit subject (first line of the message).</param>
-    /// <param name="body">The commit body (remaining lines of the message).</param>
+    /// <param name="subject">The first paragraph of the message as a single line.</param>
+    /// <param name="body">The message after the first blank line, or an empty string.</param>
     /// <remarks>
-    /// The subject line is the first line of the commit message. It is nearly as git command `git log --format=%s`.
-    /// The body is the rest of the commit message after the first blank line. It is nearly as git command `git log --format=%b`.
+    /// The subject and body correspond to <c>git log --format=%s</c> and <c>git log --format=%b</c>.
     /// </remarks>
     public void Deconstruct(
         out Hash hash,

@@ -8,9 +8,9 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using GitReader.Internal;
-using System.Threading.Tasks;
-using System.Threading;
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader.Primitive;
 

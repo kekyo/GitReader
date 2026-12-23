@@ -72,7 +72,7 @@ public sealed class StructuredRepository : Repository
     }
 
     /// <summary>
-    /// Gets the current head branch of the repository, or null if the repository has no commits.
+    /// Gets the branch or detached commit identified by HEAD, or null if HEAD cannot be resolved.
     /// </summary>
     public Branch? Head =>
         this.head;
@@ -266,6 +266,7 @@ public sealed class StructuredRepository : Repository
     /// <param name="commit">The commit hash to retrieve.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the commit, or null if not found.</returns>
+    /// <exception cref="InvalidDataException">The object exists but is not a valid commit.</exception>
     public async Task<Commit?> GetCommitAsync(
         Hash commit, CancellationToken ct = default)
     {
@@ -299,9 +300,9 @@ public sealed class StructuredRepository : Repository
         this.GetWorkingDirectoryStatusAsync(Internal.Glob.nothingFilter, ct);
 
     /// <summary>
-    /// Gets working directory status with an override glob filter.
+    /// Gets staged and unstaged changes and applies a glob filter to untracked files.
     /// </summary>
-    /// <param name="overrideGlobFilter">A predicate override glob filter function.</param>
+    /// <param name="overrideGlobFilter">A filter applied after the repository's ignore rules.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A Task containing the structured working directory status.</returns>
     public async Task<WorkingDirectoryStatus> GetWorkingDirectoryStatusAsync(
@@ -352,7 +353,7 @@ public sealed class StructuredRepository : Repository
     /// </summary>
     /// <param name="gitPath">The Git repository path.</param>
     /// <param name="remoteUrls">The remote URLs configured for the repository.</param>
-    /// <param name="head">The current head branch, or null if in detached HEAD state.</param>
+    /// <param name="head">The current HEAD, or null if it cannot be resolved.</param>
     /// <param name="branchesAll">All branches grouped by name (including remote branches).</param>
     /// <param name="tags">All tags in the repository.</param>
     public void Deconstruct(
@@ -374,7 +375,7 @@ public sealed class StructuredRepository : Repository
     /// </summary>
     /// <param name="gitPath">The Git repository path.</param>
     /// <param name="remoteUrls">The remote URLs configured for the repository.</param>
-    /// <param name="head">The current head branch, or null if in detached HEAD state.</param>
+    /// <param name="head">The current HEAD, or null if it cannot be resolved.</param>
     /// <param name="branches">The primary branches in the repository.</param>
     /// <param name="tags">All tags in the repository.</param>
     public void Deconstruct(

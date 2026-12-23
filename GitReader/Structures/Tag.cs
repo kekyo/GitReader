@@ -130,8 +130,8 @@ public sealed class Tag :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the commit that the tag points to.</returns>
-    /// <exception cref="InvalidOperationException">Thrown when the tag does not point to a commit.</exception>
-    /// <exception cref="System.IO.InvalidDataException">The target commit is missing.</exception>
+    /// <exception cref="InvalidOperationException">The tag does not point to a commit or the repository is no longer available.</exception>
+    /// <exception cref="InvalidDataException">The target commit is missing or invalid.</exception>
     public Task<Commit> GetCommitAsync(
         CancellationToken ct = default) =>
         this.Type switch
@@ -184,8 +184,8 @@ public sealed class Tag :
     /// <summary>
     /// Deconstructs a Tag into its component parts.
     /// </summary>
-    /// <param name="tagHash">The tag hash.</param>
-    /// <param name="type">The type of the tag.</param>
+    /// <param name="tagHash">The tag object hash, or null for a lightweight tag.</param>
+    /// <param name="type">The type of the object the tag points to.</param>
     /// <param name="objectHash">The hash of the object the tag points to.</param>
     /// <param name="name">The name of the tag.</param>
     public void Deconstruct(

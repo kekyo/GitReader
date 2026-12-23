@@ -8,13 +8,13 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using GitReader.Collections;
-using GitReader.IO;
 using GitReader.Internal;
+using GitReader.IO;
+using System;
 using System.IO;
 using System.Linq;
-using System.Threading.Tasks;
 using System.Threading;
-using System;
+using System.Threading.Tasks;
 
 namespace GitReader.Primitive;
 
@@ -76,7 +76,8 @@ public sealed class PrimitiveRepository : Repository
     /// </summary>
     /// <param name="branchName">The name of the branch.</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>A task that returns the branch head reference.</returns>
+    /// <returns>The local branch head, or the remote branch head if no local branch has this name.</returns>
+    /// <exception cref="ArgumentException">No local or remote branch has this name.</exception>
     public async Task<PrimitiveReference> GetBranchHeadReferenceAsync(
         string branchName, CancellationToken ct = default)
     {
@@ -97,7 +98,7 @@ public sealed class PrimitiveRepository : Repository
     /// </summary>
     /// <param name="branchName">The name of the branch.</param>
     /// <param name="ct">The cancellation token.</param>
-    /// <returns>A task that returns an array of all head references for the branch.</returns>
+    /// <returns>Matching local and remote branch heads, or an empty array if neither exists.</returns>
     public async Task<PrimitiveReference[]> GetBranchAllHeadReferenceAsync(
         string branchName, CancellationToken ct = default)
     {
@@ -119,6 +120,7 @@ public sealed class PrimitiveRepository : Repository
     /// <param name="tagName">The name of the tag.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the tag reference.</returns>
+    /// <exception cref="ArgumentException">No tag has this name.</exception>
     public async Task<PrimitiveTagReference> GetTagReferenceAsync(
         string tagName, CancellationToken ct = default)
     {
@@ -136,6 +138,7 @@ public sealed class PrimitiveRepository : Repository
     /// <param name="commit">The commit hash to retrieve.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the commit, or null if not found.</returns>
+    /// <exception cref="InvalidDataException">The object exists but is not a valid commit.</exception>
     public Task<PrimitiveCommit?> GetCommitAsync(
         Hash commit, CancellationToken ct = default) =>
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
@@ -325,6 +328,7 @@ public sealed class PrimitiveRepository : Repository
     /// <param name="tree">The tree hash to retrieve.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the primitive tree.</returns>
+    /// <exception cref="InvalidDataException">The tree is missing or invalid.</exception>
     public Task<PrimitiveTree> GetTreeAsync(
         Hash tree,
         CancellationToken ct = default) =>
@@ -340,6 +344,7 @@ public sealed class PrimitiveRepository : Repository
     /// <param name="blob">The blob hash to open.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a stream for reading the blob content.</returns>
+    /// <exception cref="InvalidDataException">The object is missing or is not a blob.</exception>
     public Task<Stream> OpenBlobAsync(
         Hash blob,
         CancellationToken ct = default) =>

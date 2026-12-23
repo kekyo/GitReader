@@ -107,6 +107,8 @@ public sealed class Stash :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the commit associated with the stash.</returns>
+    /// <exception cref="InvalidOperationException">The repository is no longer available.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The stash commit is missing or invalid.</exception>
     public Task<Commit> GetCommitAsync(
         CancellationToken ct = default) =>
         StructuredRepository.ReadRequiredCommitAsync(this.rwr, this.Hash, ct);

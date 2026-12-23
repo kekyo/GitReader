@@ -15,16 +15,25 @@ using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
+/// <summary>
+/// Records a reference update and the commits before and after it.
+/// </summary>
 public sealed class ReflogEntry :
     IEquatable<ReflogEntry>
 {
     private readonly WeakReference rwr;
 
+    /// <summary>The new commit ID.</summary>
     [EditorBrowsable(EditorBrowsableState.Advanced)]
     public readonly Hash Commit;
+
+    /// <summary>The previous commit ID, or the zero ID for a new reference.</summary>
     public readonly Hash OldCommit;
 
+    /// <summary>The identity and timestamp recorded for the update.</summary>
     public readonly Signature Committer;
+
+    /// <summary>The message recorded for the update.</summary>
     public readonly string Message;
 
     internal ReflogEntry(
@@ -39,6 +48,9 @@ public sealed class ReflogEntry :
         this.Message = message;
     }
 
+    /// <summary>Compares the commit IDs, committer and message of two entries.</summary>
+    /// <param name="rhs">The other entry.</param>
+    /// <returns>True if both entries describe the same update.</returns>
     public bool Equals(ReflogEntry rhs) =>
         rhs is { } &&
         (object.ReferenceEquals(this, rhs) ||
@@ -50,9 +62,11 @@ public sealed class ReflogEntry :
     bool IEquatable<ReflogEntry>.Equals(ReflogEntry? rhs) =>
         this.Equals(rhs!);
 
+    /// <inheritdoc/>
     public override bool Equals(object? obj) =>
         obj is ReflogEntry rhs && this.Equals(rhs);
 
+    /// <inheritdoc/>
     public override int GetHashCode()
     {
         unchecked
@@ -77,6 +91,8 @@ public sealed class ReflogEntry :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the current commit of the reflog entry.</returns>
+    /// <exception cref="InvalidOperationException">The repository is unavailable or the commit is missing.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The object is not a valid commit.</exception>
     public Task<Commit> GetCurrentCommitAsync(
         CancellationToken ct = default) =>
         this.GetCommitAsync(this.Commit, ct);
@@ -86,6 +102,8 @@ public sealed class ReflogEntry :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the old commit of the reflog entry.</returns>
+    /// <exception cref="InvalidOperationException">The repository is unavailable or the commit is missing.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The object is not a valid commit.</exception>
     public Task<Commit> GetOldCommitAsync(
         CancellationToken ct = default) =>
         this.GetCommitAsync(this.OldCommit, ct);

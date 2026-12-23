@@ -102,6 +102,8 @@ public sealed class Branch :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the head commit of the branch.</returns>
+    /// <exception cref="InvalidOperationException">The repository is no longer available.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The head commit is missing or invalid.</exception>
     public Task<Commit> GetHeadCommitAsync(
         CancellationToken ct = default) =>
         StructuredRepository.ReadRequiredCommitAsync(this.rwr, this.Head, ct);

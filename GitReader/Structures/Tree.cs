@@ -200,6 +200,8 @@ public sealed class TreeBlobEntry :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a stream for reading the blob content.</returns>
+    /// <exception cref="InvalidOperationException">The repository is no longer available.</exception>
+    /// <exception cref="InvalidDataException">The object is missing or is not a blob.</exception>
     public Task<Stream> OpenBlobAsync(
         CancellationToken ct = default)
     {
@@ -346,6 +348,8 @@ public sealed class TreeSubModuleEntry :
     /// </summary>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the structured repository of the submodule.</returns>
+    /// <exception cref="InvalidOperationException">The parent repository is no longer available.</exception>
+    /// <exception cref="ArgumentException">The submodule repository could not be found.</exception>
     public async Task<StructuredRepository> OpenSubModuleAsync(
         CancellationToken ct = default)
     {
