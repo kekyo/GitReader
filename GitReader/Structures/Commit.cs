@@ -9,9 +9,13 @@
 
 using GitReader.Collections;
 using GitReader.Internal;
+using GitReader.IO;
 using GitReader.Primitive;
 using System;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
@@ -19,12 +23,12 @@ namespace GitReader.Structures;
 /// Represents a Git commit object.
 /// </summary>
 public sealed class Commit :
-    IEquatable<Commit>, IRepositoryReference
+    IEquatable<Commit>
 {
     private readonly WeakReference rwr;
-    internal readonly ReadOnlyArray<Hash> parents;
-    internal readonly string message;
-    internal readonly Hash treeRoot;
+    private readonly ReadOnlyArray<Hash> parents;
+    private readonly string message;
+    private readonly Hash treeRoot;
 
     private ReadOnlyArray<Branch>? branches;
     private ReadOnlyArray<Tag>? tags;
@@ -89,7 +93,7 @@ public sealed class Commit :
     }
 
     /// <summary>
-    /// Gets the branches that contain this commit.
+    /// Gets the branches whose heads point to this commit.
     /// </summary>
     public ReadOnlyArray<Branch> Branches
     {
@@ -97,9 +101,11 @@ public sealed class Commit :
         {
             if (this.branches == null)
             {
-                // Beginning of race condition section,
-                // but will discard dict later silently.
-                this.branches = StructuredRepositoryFacade.GetRelatedBranches(this);
+                // Concurrent readers may compute the same result.
+                var repository = StructuredRepository.FromReference(this.rwr);
+                this.branches = repository.Branches.Values.
+                    Collect(branch => branch.Head.Equals(this.Hash) ? branch : null).
+                    ToArray();
             }
             return this.branches;
         }
@@ -114,16 +120,13 @@ public sealed class Commit :
         {
             if (this.tags == null)
             {
-                // Beginning of race condition section,
-                // but will discard dict later silently.
-                this.tags = StructuredRepositoryFacade.GetRelatedTags(this);
+                // Concurrent readers may compute the same result.
+                var repository = StructuredRepository.FromReference(this.rwr);
+                this.tags = repository.TagsByCommit[this.Hash].ToArray();
             }
             return this.tags;
         }
     }
-
-    WeakReference IRepositoryReference.Repository =>
-        this.rwr;
 
     /// <summary>
     /// Determines whether the specified Commit is equal to the current Commit.
@@ -181,4 +184,159 @@ public sealed class Commit :
     /// <returns>A string representation of the commit.</returns>
     public override string ToString() =>
         $"{this.Hash}: {this.Author}: {this.Subject.Replace('\n', ' ')}";
+
+    /// <summary>
+    /// Gets the primary parent commit of the specified commit.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the primary parent commit, or null if it has no parents.</returns>
+    public async Task<Commit?> GetPrimaryParentCommitAsync(
+        CancellationToken ct = default)
+    {
+        if (this.parents.Count == 0)
+        {
+            return null;
+        }
+
+        var repository = StructuredRepository.FromReference(this.rwr);
+
+        var pc = await RepositoryAccessor.ReadCommitAsync(
+            repository, this.parents[0], ct);
+        return pc is { } ?
+            new(this.rwr, pc!.Value) :
+            throw new InvalidDataException(
+                $"Could not find a commit: {this.parents[0]}");
+    }
+
+    /// <summary>
+    /// Gets all parent commits of the specified commit.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns an array of parent commits.</returns>
+    public Task<Commit[]> GetParentCommitsAsync(
+        CancellationToken ct = default)
+    {
+        var repository = StructuredRepository.FromReference(this.rwr);
+
+        return repository.concurrentScope.WhenAll(ct,
+            this.parents.Select((async parent =>
+            {
+                var pc = await RepositoryAccessor.ReadCommitAsync(
+                    repository, parent, ct);
+                return pc is { } ?
+                    new Commit(this.rwr, pc!.Value) :
+                    throw new InvalidDataException(
+                        $"Could not find a commit: {parent}");
+            })));
+    }
+
+    /// <summary>
+    /// Gets the tree root associated with the specified commit.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the tree root of the commit.</returns>
+    public async Task<TreeRoot> GetTreeRootAsync(
+        CancellationToken ct = default)
+    {
+        var repository = StructuredRepository.FromReference(this.rwr);
+
+        var rootTree = await RepositoryAccessor.ReadTreeAsync(
+            repository, this.treeRoot, ct);
+
+        // This is a rather aggressive algorithm that recursively and in parallel searches all entries
+        // in the tree and builds all elements.
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+        async ValueTask<TreeEntry[]> GetChildrenAsync(
+            ReadOnlyArray<PrimitiveTreeEntry> entries, Tree parent) =>
+#else
+        async Task<TreeEntry[]> GetChildrenAsync(
+            ReadOnlyArray<PrimitiveTreeEntry> entries, Tree parent) =>
+#endif
+            (await repository.concurrentScope.WhenAll(ct,
+                entries.Select((async entry =>
+                {
+                    var modeFlags = (ModeFlags)((int)entry.Modes & 0x1ff);
+                    switch (entry.SpecialModes)
+                    {
+                        case PrimitiveSpecialModes.Directory:
+                            var tree = await RepositoryAccessor.ReadTreeAsync(
+                                repository!, entry.Hash, ct);
+                            var directory = new TreeDirectoryEntry(
+                                entry.Hash, entry.Name, modeFlags, parent);
+                            var children = await GetChildrenAsync(tree.Children, directory);
+                            directory.SetChildren(children);
+                            return (TreeEntry)directory;
+                        case PrimitiveSpecialModes.Blob:
+                        case PrimitiveSpecialModes.Tree: // 120000 is a symlink. Its blob contains the link target.
+                            return new TreeBlobEntry(
+                                this.rwr, entry.Hash, entry.Name, modeFlags, parent);
+                        case PrimitiveSpecialModes.SubModule:
+                            return new TreeSubModuleEntry(
+                                this.rwr, entry.Hash, entry.Name, modeFlags, parent);
+                        default:
+                            // TODO:
+                            return null!;
+                    }
+                })))).
+            Where(entry => entry != null).
+            ToArray();
+
+        var treeRoot = new TreeRoot(rootTree.Hash, this.Hash);
+        var children = await GetChildrenAsync(rootTree.Children, treeRoot);
+        treeRoot.SetChildren(children);
+
+        return treeRoot;
+    }
+
+    /// <summary>
+    /// Gets the full commit message of the specified commit.
+    /// </summary>
+    /// <returns>The full commit message.</returns>
+    public string GetMessage() =>
+        this.message;
+
+    /// <summary>
+    /// Deconstructs a Commit into its component parts (with separate subject and body).
+    /// </summary>
+    /// <param name="hash">The commit hash.</param>
+    /// <param name="author">The author signature.</param>
+    /// <param name="committer">The committer signature.</param>
+    /// <param name="subject">The commit subject (first line of the message).</param>
+    /// <param name="body">The commit body (remaining lines of the message).</param>
+    /// <remarks>
+    /// The subject line is the first line of the commit message. It is nearly as git command `git log --format=%s`.
+    /// The body is the rest of the commit message after the first blank line. It is nearly as git command `git log --format=%b`.
+    /// </remarks>
+    public void Deconstruct(
+        out Hash hash,
+        out Signature author,
+        out Signature committer,
+        out string subject,
+        out string body)
+    {
+        hash = this.Hash;
+        author = this.Author;
+        committer = this.Committer;
+        subject = this.Subject;
+        body = this.Body;
+    }
+
+    /// <summary>
+    /// Deconstructs a Commit into its component parts (with full message).
+    /// </summary>
+    /// <param name="hash">The commit hash.</param>
+    /// <param name="author">The author signature.</param>
+    /// <param name="committer">The committer signature.</param>
+    /// <param name="message">The full commit message.</param>
+    public void Deconstruct(
+        out Hash hash,
+        out Signature author,
+        out Signature committer,
+        out string message)
+    {
+        hash = this.Hash;
+        author = this.Author;
+        committer = this.Committer;
+        message = this.message;
+    }
 }

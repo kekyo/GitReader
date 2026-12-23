@@ -10,6 +10,9 @@
 using GitReader.Internal;
 using System;
 using System.ComponentModel;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
@@ -17,12 +20,12 @@ namespace GitReader.Structures;
 /// Represents a Git tag reference.
 /// </summary>
 public sealed class Tag :
-    IEquatable<Tag>, IInternalCommitReference
+    IEquatable<Tag>, ICommitReference
 {
     private readonly WeakReference rwr;
-    internal readonly Tag? annotationSource;
-    internal volatile Annotation? annotation;
-    internal AsyncLock? annotationLock;
+    private readonly Tag? annotationSource;
+    private volatile Annotation? annotation;
+    private AsyncLock? annotationLock;
 
     /// <summary>
     /// The hash of the tag object itself (for annotated tags). Null for lightweight tags.
@@ -66,9 +69,6 @@ public sealed class Tag :
         this.ObjectHash = objectHash;
         this.Name = name;
     }
-
-    WeakReference IRepositoryReference.Repository =>
-        this.rwr;
 
     Hash ICommitReference.Hash =>
         this.ObjectHash;
@@ -124,6 +124,81 @@ public sealed class Tag :
     /// <returns>A string representation of the tag.</returns>
     public override string ToString() =>
         $"{this.Name}: {this.Type}: {(this.ObjectHash is { } oh ? $" [{oh}]" : "")}";
+
+    /// <summary>
+    /// Gets the commit that the specified tag points to.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the commit that the tag points to.</returns>
+    /// <exception cref="InvalidOperationException">Thrown when the tag does not point to a commit.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The target commit is missing.</exception>
+    public Task<Commit> GetCommitAsync(
+        CancellationToken ct = default) =>
+        this.Type switch
+        {
+            ObjectTypes.Commit => StructuredRepository.ReadRequiredCommitAsync(this.rwr, this.ObjectHash, ct),
+            _ => throw new InvalidOperationException($"Could not get commit: Type={this.Type}"),
+        };
+
+    /// <summary>
+    /// Reads the annotation on first access and caches it for later use.
+    /// Keep the repository open until the first read completes.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the annotation of the tag.</returns>
+    /// <exception cref="InvalidOperationException">The tag is lightweight or the repository was disposed before the first read.</exception>
+    /// <exception cref="System.IO.InvalidDataException">The annotation object is missing or invalid.</exception>
+    public async Task<Annotation> GetAnnotationAsync(
+        CancellationToken ct = default)
+    {
+        var tag = this.annotationSource ?? this;
+        if (tag.annotation is { } cached)
+        {
+            return cached;
+        }
+        if (tag.TagHash is not { } tagHash)
+        {
+            throw new InvalidOperationException($"Tag {tag.Name} does not have annotation.");
+        }
+        ct.ThrowIfCancellationRequested();
+        var gate = tag.annotationLock;
+        if (gate == null)
+        {
+            gate = new AsyncLock();
+            gate = Interlocked.CompareExchange(ref tag.annotationLock, gate, null) ?? gate;
+        }
+        using var _ = await gate.LockAsync(ct);
+        if (tag.annotation is { } loaded)
+        {
+            return loaded;
+        }
+        var repository = StructuredRepository.FromReference(tag.rwr);
+        var t = await RepositoryAccessor.ReadTagAsync(repository, tagHash, tag.Name, ct);
+        if (t is not { } value || value.Message == null)
+        {
+            throw new InvalidDataException($"Missing tag object: {tagHash} ({tag.Name})");
+        }
+        return tag.annotation = new Annotation(value.Tagger, value.Message);
+    }
+
+    /// <summary>
+    /// Deconstructs a Tag into its component parts.
+    /// </summary>
+    /// <param name="tagHash">The tag hash.</param>
+    /// <param name="type">The type of the tag.</param>
+    /// <param name="objectHash">The hash of the object the tag points to.</param>
+    /// <param name="name">The name of the tag.</param>
+    public void Deconstruct(
+        out Hash? tagHash,
+        out ObjectTypes type,
+        out Hash objectHash,
+        out string name)
+    {
+        tagHash = this.TagHash;
+        type = this.Type;
+        objectHash = this.ObjectHash;
+        name = this.Name;
+    }
 }
 
 /// <summary>
@@ -194,4 +269,17 @@ public sealed class Annotation : IEquatable<Annotation>
     /// <returns>A string representation of the annotation.</returns>
     public override string ToString() =>
         $"{this.Tagger}: {this.Message}";
+
+    /// <summary>
+    /// Deconstructs an Annotation into its component parts.
+    /// </summary>
+    /// <param name="tagger">The tagger signature.</param>
+    /// <param name="message">The annotation message.</param>
+    public void Deconstruct(
+        out Signature? tagger,
+        out string? message)
+    {
+        tagger = this.Tagger;
+        message = this.Message;
+    }
 }

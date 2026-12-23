@@ -80,4 +80,23 @@ public readonly struct WorkingDirectoryFile
     /// <returns>A string representation of the working directory file.</returns>
     public override string ToString() =>
         $"{this.Status}: {this.Path}";
+
+    /// <summary>
+    /// Deconstructs a WorkingDirectoryFile into its component parts.
+    /// </summary>
+    /// <param name="path">The path of the file.</param>
+    /// <param name="status">The status of the file.</param>
+    /// <param name="indexHash">The hash of the file in the index.</param>
+    /// <param name="workingTreeHash">The hash of the file in the working tree.</param>
+    public void Deconstruct(
+        out string path,
+        out FileStatus status,
+        out Hash? indexHash,
+        out Hash? workingTreeHash)
+    {
+        path = this.Path;
+        status = this.Status;
+        indexHash = this.IndexHash;
+        workingTreeHash = this.WorkingTreeHash;
+    }
 }

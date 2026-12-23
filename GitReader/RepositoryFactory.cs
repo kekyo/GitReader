@@ -7,12 +7,12 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
-using GitReader.IO;
 using GitReader.Internal;
+using GitReader.IO;
 using GitReader.Primitive;
 using GitReader.Structures;
-using System.Threading.Tasks;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader;
 
@@ -98,8 +98,14 @@ public sealed class RepositoryFactory
     /// <param name="concurrentScope">Concurrent scope.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a StructuredRepository instance.</returns>
-    public Task<StructuredRepository> OpenStructureAsync(
-        string path, IFileSystem fileSystem, IConcurrentScope concurrentScope, CancellationToken ct = default) =>
-        StructuredRepositoryFacade.OpenStructuredAsync(
-            path, fileSystem, concurrentScope, ct);
+    public async Task<StructuredRepository> OpenStructureAsync(
+        string path, IFileSystem fileSystem, IConcurrentScope concurrentScope, CancellationToken ct = default)
+    {
+        var (gitPath, alternativePaths, workingPath) = await RepositoryAccessor.DetectLocalRepositoryPathAsync(
+            path, fileSystem, ct);
+        var repository = await StructuredRepository.OpenAsync(
+            gitPath, alternativePaths, fileSystem, concurrentScope, ct);
+        repository.workingPath = workingPath;
+        return repository;
+    }
 }

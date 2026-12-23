@@ -94,4 +94,26 @@ public readonly struct Worktree
     /// <returns>A string representation of the worktree.</returns>
     public override string ToString() =>
         $"{this.Name}: {this.Path} ({this.Status})";
+
+    /// <summary>
+    /// Deconstructs a Worktree into its component parts.
+    /// </summary>
+    /// <param name="name">The name of the worktree.</param>
+    /// <param name="path">The path of the worktree.</param>
+    /// <param name="head">The head commit hash of the worktree.</param>
+    /// <param name="branch">The branch of the worktree.</param>
+    /// <param name="status">The status of the worktree.</param>
+    public void Deconstruct(
+        out string name,
+        out string path,
+        out Hash? head,
+        out string? branch,
+        out WorktreeStatus status)
+    {
+        name = this.Name;
+        path = this.Path;
+        head = this.Head;
+        branch = this.Branch;
+        status = this.Status;
+    }
 } 

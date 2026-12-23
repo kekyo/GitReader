@@ -9,6 +9,8 @@
 
 using System;
 using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
@@ -16,7 +18,7 @@ namespace GitReader.Structures;
 /// Represents a Git branch reference.
 /// </summary>
 public sealed class Branch :
-    IEquatable<Branch>, IInternalCommitReference
+    IEquatable<Branch>, ICommitReference
 {
     private readonly WeakReference rwr;
 
@@ -50,9 +52,6 @@ public sealed class Branch :
 
     Hash ICommitReference.Hash =>
         this.Head;
-
-    WeakReference IRepositoryReference.Repository =>
-        this.rwr;
 
     /// <summary>
     /// Determines whether the specified Branch is equal to the current Branch.
@@ -97,4 +96,26 @@ public sealed class Branch :
     /// <returns>A string representation of the branch.</returns>
     public override string ToString() =>
         $"{this.Head}: {this.Name}{(this.IsRemote ? " [remote]" : "")}";
+
+    /// <summary>
+    /// Gets the head commit of the specified branch.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the head commit of the branch.</returns>
+    public Task<Commit> GetHeadCommitAsync(
+        CancellationToken ct = default) =>
+        StructuredRepository.ReadRequiredCommitAsync(this.rwr, this.Head, ct);
+
+    /// <summary>
+    /// Deconstructs a Branch into its component parts.
+    /// </summary>
+    /// <param name="name">The name of the branch.</param>
+    /// <param name="head">The head commit hash of the branch.</param>
+    public void Deconstruct(
+        out string name,
+        out Hash head)
+    {
+        name = this.Name;
+        head = this.Head;
+    }
 }

@@ -47,4 +47,20 @@ public sealed class WorkingDirectoryStatus
     /// <returns>A string representation of the working directory status.</returns>
     public override string ToString() =>
         $"Staged: {this.StagedFiles.Count}, Unstaged: {this.UnstagedFiles.Count}, Untracked: {this.UntrackedFiles.Count}";
+
+    /// <summary>
+    /// Deconstructs a WorkingDirectoryStatus into its component parts.
+    /// </summary>
+    /// <param name="stagedFiles">The staged files.</param>
+    /// <param name="unstagedFiles">The unstaged files.</param>
+    /// <param name="untrackedFiles">The untracked files.</param>
+    public void Deconstruct(
+        out ReadOnlyArray<WorkingDirectoryFile> stagedFiles,
+        out ReadOnlyArray<WorkingDirectoryFile> unstagedFiles,
+        out ReadOnlyArray<WorkingDirectoryFile> untrackedFiles)
+    {
+        stagedFiles = this.StagedFiles;
+        unstagedFiles = this.UnstagedFiles;
+        untrackedFiles = this.UntrackedFiles;
+    }
 }

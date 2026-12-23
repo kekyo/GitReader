@@ -7,13 +7,16 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
+using GitReader.Internal;
 using System;
 using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
 public sealed class ReflogEntry :
-    IEquatable<ReflogEntry>, IRepositoryReference
+    IEquatable<ReflogEntry>
 {
     private readonly WeakReference rwr;
 
@@ -35,9 +38,6 @@ public sealed class ReflogEntry :
         this.Committer = committer;
         this.Message = message;
     }
-
-    WeakReference IRepositoryReference.Repository =>
-        this.rwr;
 
     public bool Equals(ReflogEntry rhs) =>
         rhs is { } &&
@@ -64,4 +64,29 @@ public sealed class ReflogEntry :
             return hashCode;
         }
     }
+
+    private async Task<Commit> GetCommitAsync(Hash hash, CancellationToken ct)
+    {
+        var repository = StructuredRepository.FromReference(this.rwr);
+        var commit = await RepositoryAccessor.ReadCommitAsync(repository, hash, ct);
+        return new(this.rwr, commit!.Value);
+    }
+
+    /// <summary>
+    /// Gets the current commit from the specified reflog entry.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the current commit of the reflog entry.</returns>
+    public Task<Commit> GetCurrentCommitAsync(
+        CancellationToken ct = default) =>
+        this.GetCommitAsync(this.Commit, ct);
+
+    /// <summary>
+    /// Gets the old commit from the specified reflog entry.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the old commit of the reflog entry.</returns>
+    public Task<Commit> GetOldCommitAsync(
+        CancellationToken ct = default) =>
+        this.GetCommitAsync(this.OldCommit, ct);
 }

@@ -22,8 +22,3 @@ public interface ICommitReference
     [EditorBrowsable(EditorBrowsableState.Advanced)]
     public Hash Hash { get; }
 }
-
-internal interface IInternalCommitReference :
-    ICommitReference, IRepositoryReference
-{
-}

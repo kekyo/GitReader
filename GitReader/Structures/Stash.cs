@@ -9,6 +9,8 @@
 
 using System;
 using System.ComponentModel;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
@@ -16,7 +18,7 @@ namespace GitReader.Structures;
 /// Represents a Git stash entry.
 /// </summary>
 public sealed class Stash :
-    IEquatable<Stash>, IInternalCommitReference
+    IEquatable<Stash>, ICommitReference
 {
     private readonly WeakReference rwr;
 
@@ -54,9 +56,6 @@ public sealed class Stash :
 
     Hash ICommitReference.Hash =>
         this.Hash;
-
-    WeakReference IRepositoryReference.Repository =>
-        this.rwr;
 
     /// <summary>
     /// Determines whether the specified Stash is equal to the current Stash.
@@ -102,4 +101,13 @@ public sealed class Stash :
     /// <returns>A string representation of the stash.</returns>
     public override string ToString() =>
         $"{this.Hash}: {this.Committer}: {this.Message}";
+
+    /// <summary>
+    /// Gets the commit associated with the specified stash entry.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the commit associated with the stash.</returns>
+    public Task<Commit> GetCommitAsync(
+        CancellationToken ct = default) =>
+        StructuredRepository.ReadRequiredCommitAsync(this.rwr, this.Hash, ct);
 }

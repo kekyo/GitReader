@@ -7,8 +7,12 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
+using GitReader.Internal;
 using System;
+using System.IO;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace GitReader.Structures;
 
@@ -145,7 +149,7 @@ public abstract class TreeEntry : Tree
 /// Represents a blob (file) entry in a Git tree.
 /// </summary>
 public sealed class TreeBlobEntry :
-    TreeEntry, IRepositoryReference
+    TreeEntry
 {
     private readonly WeakReference rwr;
 
@@ -157,9 +161,6 @@ public sealed class TreeBlobEntry :
         Tree parent) :
         base(hash, name, modes, parent) =>
         this.rwr = rwr;
-
-    WeakReference IRepositoryReference.Repository =>
-        this.rwr;
 
     /// <summary>
     /// Determines whether the specified Tree is equal to the current TreeBlobEntry.
@@ -193,6 +194,24 @@ public sealed class TreeBlobEntry :
     /// <returns>A string representation of this tree blob entry.</returns>
     public override string ToString() =>
         $"File: {this.Modes}: {this.Name}: {this.Hash}";
+
+    /// <summary>
+    /// Opens a blob stream for the specified tree blob entry.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns a stream for reading the blob content.</returns>
+    public Task<Stream> OpenBlobAsync(
+        CancellationToken ct = default)
+    {
+        var repository = StructuredRepository.FromReference(this.rwr);
+
+        return RepositoryAccessor.OpenBlobAsync(
+            repository, this.Hash, ct)
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+            .AsTask()
+#endif
+            ;
+    }
 }
 
 /// <summary>
@@ -276,7 +295,7 @@ public sealed class TreeDirectoryEntry :
 /// Represents a Git submodule entry in a tree.
 /// </summary>
 public sealed class TreeSubModuleEntry :
-    TreeEntry, IRepositoryReference
+    TreeEntry
 {
     private readonly WeakReference rwr;
 
@@ -288,9 +307,6 @@ public sealed class TreeSubModuleEntry :
         Tree parent) :
         base(hash, name, modes, parent) =>
         this.rwr = rwr;
-
-    WeakReference IRepositoryReference.Repository =>
-        this.rwr;
 
     /// <summary>
     /// Determines whether the specified Tree is equal to the current TreeSubModuleEntry.
@@ -324,6 +340,33 @@ public sealed class TreeSubModuleEntry :
     /// <returns>A string representation of this tree submodule entry.</returns>
     public override string ToString() =>
         $"SubModule: {this.Name}: {this.Hash}";
+
+    /// <summary>
+    /// Opens the submodule repository associated with the specified tree submodule entry.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the structured repository of the submodule.</returns>
+    public async Task<StructuredRepository> OpenSubModuleAsync(
+        CancellationToken ct = default)
+    {
+        var repository = StructuredRepository.FromReference(this.rwr);
+
+        if (await RepositoryAccessor.GetCandidateFilePathAsync(
+            repository, repository.fileSystem.Combine(
+                "modules",
+                repository.fileSystem.Combine(this.
+                    Traverse<TreeEntry>(tree => tree.Parent as TreeEntry).
+                    Select(tree => tree.Name).
+                    Reverse().
+                    ToArray()),
+                "config"), ct) is not { } cp)
+        {
+            throw new ArgumentException("Submodule repository does not exist.");
+        }
+
+        return await StructuredRepository.OpenAsync(
+            cp.BasePath, [], repository.fileSystem, repository.concurrentScope, ct);
+    }
 }
 
 /// <summary>
