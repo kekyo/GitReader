@@ -48,7 +48,7 @@ internal static class Clone
             $"[remote \"origin\"]\n\turl = \"{url.AbsoluteUri}\"\n" +
             $"\tfetch = \"+refs/heads/{selector}:refs/remotes/origin/{selector}\"\n" +
             $"[branch \"{branch}\"]\n\tremote = origin\n\tmerge = \"refs/heads/{branch}\"\n");
-        GitPaths.Write(git, "gitreader-fetch", "1\n" + selector + "\n");
+        GitPaths.Write(git, "gitreader-fetch", "1\n" + selector + "\n" + url.AbsoluteUri + "\n");
         GitPaths.Write(git, "HEAD", "ref: refs/heads/" + branch + "\n");
         if (head != null)
             GitPaths.Write(git, "refs/heads/" + branch, head.Hash + "\n");

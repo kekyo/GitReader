@@ -45,4 +45,7 @@ public sealed class FetchOptions
 
     /// <summary>Optional recipient of progress messages from the server.</summary>
     public IProgress<string>? Progress { get; set; }
+
+    /// <summary>Allow fetch to replace a tracking branch with a non-descendant. Defaults to false.</summary>
+    public bool AllowNonFastForward { get; set; }
 }

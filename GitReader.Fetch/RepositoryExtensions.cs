@@ -58,4 +58,23 @@ public static class RepositoryExtensions
         await Clone.CreateAsync(factory, remoteUrl, path, options ?? new(), ct);
         return await factory.OpenPrimitiveAsync(path);
     }
+
+    /// <summary>Updates remote tracking branches of a repository created by GitReader.Fetch.</summary>
+    /// <param name="factory">The GitReader factory.</param>
+    /// <param name="path">Root of the local repository.</param>
+    /// <param name="ct">Token used to cancel before reference updates begin.</param>
+    /// <returns>A task that completes after updates. Reopen the repository for the new references.</returns>
+    public static Task FetchAsync(this RepositoryFactory factory, string path, CancellationToken ct = default) =>
+        factory.FetchAsync(path, new FetchOptions(), ct);
+
+    /// <summary>Fetches changes from origin without moving HEAD or modifying local branches or files.</summary>
+    /// <param name="factory">The GitReader factory.</param>
+    /// <param name="path">Root of a repository created by GitReader.Fetch.</param>
+    /// <param name="options">Transfer settings and policy for non-fast-forward updates.</param>
+    /// <param name="ct">Token used to cancel before reference updates begin.</param>
+    /// <returns>A task that completes after updates. Each reference is replaced atomically.</returns>
+    /// <exception cref="NotSupportedException">The repository is not a supported GitReader.Fetch clone.</exception>
+    /// <exception cref="System.IO.IOException">A reference is locked, has changed, or requires a forced update.</exception>
+    public static Task FetchAsync(this RepositoryFactory factory, string path, FetchOptions options,
+        CancellationToken ct = default) => TrackingUpdate.RunAsync(factory, path, options, ct);
 }

@@ -29,6 +29,12 @@ if (args[0] == "clone")
     return;
 }
 
+if (args[0] == "fetch")
+{
+    await Repository.Factory.FetchAsync(args[1]);
+    return;
+}
+
 if (args[0] == "export")
 {
     using var repository = await Repository.Factory.OpenStructureAsync(args[1]);

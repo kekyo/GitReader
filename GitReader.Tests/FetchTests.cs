@@ -166,4 +166,90 @@ public sealed class FetchTests
             Directory.Delete(parent, true);
         }
     }
+
+    [TestCase("conflict")]
+    [TestCase("lock")]
+    [TestCase("rewind")]
+    [TestCase("foreign")]
+    [TestCase("broken")]
+    [TestCase("cancel")]
+    public async Task FetchProtectsExistingRefs(string scenario)
+    {
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var git = Path.Combine(path, ".git");
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            var initial = new CloneOptions { Transfer = new FetchOptions { Transport = new Transport
+            {
+                Reply = r => r.Method == HttpMethod.Get ?
+                    Packet("version 2") + Packet("ls-refs=unborn") + "0000" :
+                    Packet("unborn HEAD symref-target:refs/heads/trunk") + "0000"
+            }}};
+            using (await Repository.Factory.ClonePrimitiveAsync(Url, path, initial)) { }
+            async Task<string> Git(string args) =>
+                (await TestUtilities.RunGitCommandWithOutputAsync(path, args)).Trim();
+            await Git("-c user.name=A -c user.email=a@example.org commit --allow-empty -qm One");
+            var first = await Git("rev-parse HEAD");
+            await Git("-c user.name=A -c user.email=a@example.org commit --allow-empty -qm Two");
+            var second = await Git("rev-parse HEAD");
+            var original = scenario == "rewind" ? second : first;
+            var next = scenario == "rewind" ? first : second;
+            if (scenario is "broken" or "cancel")
+                next = new string('c', 40);
+            await Git($"update-ref refs/remotes/origin/trunk {original}");
+            var target = Path.Combine(git, "refs/remotes/origin/trunk");
+            if (scenario == "lock")
+                File.WriteAllText(target + ".lock", "busy");
+            if (scenario == "foreign")
+                File.Delete(Path.Combine(git, "gitreader-fetch"));
+            var count = 0;
+            string Reply(HttpRequestMessage request)
+            {
+                if (++count == 1)
+                {
+                    if (scenario == "conflict")
+                        File.WriteAllText(target, second + "\n");
+                    return Packet("version 2") + Packet("ls-refs") + Packet("fetch") + "0000";
+                }
+                if (count == 2)
+                    return Packet(next + " refs/heads/trunk") + "0000";
+                Assert.That(request.Content!.ReadAsStringAsync().Result, Does.Contain("have " + first));
+                if (scenario == "cancel")
+                    cts.Cancel();
+                return Packet("packfile") + Packet("\u0001truncated") + "0000";
+            }
+            var options = new FetchOptions { Transport = new Transport { Reply = Reply } };
+            Task Fetch() => Repository.Factory.FetchAsync(path, options, cts.Token);
+            if (scenario == "foreign")
+            {
+                Assert.ThrowsAsync<NotSupportedException>(Fetch);
+                Assert.That(count, Is.Zero);
+            }
+            else if (scenario == "cancel")
+                Assert.CatchAsync<OperationCanceledException>(Fetch);
+            else if (scenario == "broken")
+                Assert.ThrowsAsync<InvalidDataException>(Fetch);
+            else
+                Assert.CatchAsync<IOException>(Fetch);
+            Assert.That(await Git("rev-parse HEAD"), Is.EqualTo(second));
+            Assert.That(await Git("rev-parse origin/trunk"), Is.EqualTo(scenario == "conflict" ? second : original));
+            if (scenario == "lock")
+                Assert.That(File.ReadAllText(target + ".lock"), Is.EqualTo("busy"));
+            else
+                Assert.That(File.Exists(target + ".lock"), Is.False);
+            if (scenario == "rewind")
+            {
+                count = 0;
+                options.AllowNonFastForward = true;
+                await Fetch();
+                Assert.That(await Git("rev-parse origin/trunk"), Is.EqualTo(first));
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, true);
+        }
+    }
 }

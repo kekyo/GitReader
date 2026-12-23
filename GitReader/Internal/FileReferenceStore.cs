@@ -136,7 +136,7 @@ internal sealed class FileReferenceStore : IReferenceStore
         return entries;
     }
 
-    private static async Task<Dictionary<string, ReferenceValue>> ReadPackedRefsAsync(
+    internal static async Task<Dictionary<string, ReferenceValue>> ReadPackedRefsAsync(
         Repository repository,
         CancellationToken ct)
     {

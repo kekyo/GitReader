@@ -92,5 +92,31 @@ for hash in sha1 sha256; do
             test -z "$(git -C "$dest-single" tag)"
             git -C "$dest-single" fsck --full --strict
         done <addresses
+
+        echo Updated >> "$repo/hello"
+        git -C "$repo" commit -qam Third
+        next=$(git -C "$repo" rev-parse HEAD)
+        git -C "$repo" branch new/topic
+        while read -r address; do
+            dest="$hash-$format-${address%%:*}"
+            echo Local > "$dest/hello"
+            sha256sum "$dest"/.git/objects/pack/* "$dest"/.git/{HEAD,refs/heads/trunk} "$dest/hello" >before
+            client fetch "$dest"
+            sha256sum -c --quiet before
+            git -C "$dest" fsck --full --strict
+            client read "$dest" >local
+            grep -Fx "branch trunk $head" local
+            grep -Fx "branch origin/trunk $next" local
+            grep -Fx "branch origin/new/topic $next" local
+            test ! -e "$dest/.git/FETCH_HEAD"
+            test -z "$(find "$dest/.git" -name '*.lock' -o -name '*.keep')"
+            test "$(find "$dest/.git" -name '*.pack' | wc -l)" = 2
+            find "$dest" -type f -printf '%p %T@\n' | sort >before
+            client fetch "$dest"
+            find "$dest" -type f -printf '%p %T@\n' | sort >after
+            diff -u before after
+            client fetch "$dest-single"
+            test "$(git -C "$dest-single" for-each-ref --format='%(refname)' refs/remotes)" = refs/remotes/origin/team/topic
+        done <addresses
     done
 done
