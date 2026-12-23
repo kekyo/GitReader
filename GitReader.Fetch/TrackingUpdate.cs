@@ -61,7 +61,7 @@ internal static class TrackingUpdate
                 wants.Add(branch.Hash);
 
         // Keep incoming indexes outside objects/pack, even during cancellation.
-        using var stage = new NewDirectory(Path.Combine(git, "objects/incoming"));
+        using var stage = NewDirectory.Temporary(Path.Combine(git, "objects"));
         using var keep = wants.Count == 0 ? null :
             await ReceiveAsync(client, stage.Root, git, wants, initial.Values, repository.shallowCommits, ct);
 

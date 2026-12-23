@@ -273,4 +273,55 @@ public sealed class FetchTests
                 Directory.Delete(path, true);
         }
     }
+
+    /// <summary>Protect Git metadata even when repository discovery would walk up to another root.</summary>
+    [TestCase(".git")]
+    [TestCase(".git/objects")]
+    public void RejectMetadataDestination(string relative)
+    {
+        var parent = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            var path = Path.Combine(parent.FullName, relative);
+            var clone = new CloneOptions { Transfer = new FetchOptions { Transport = new Transport() } };
+            Assert.ThrowsAsync<IOException>(() => Repository.Factory.CloneStructureAsync(Url, path, clone));
+            Assert.That(parent.GetFileSystemInfos(), Is.Empty);
+        }
+        finally
+        {
+            parent.Delete(true);
+        }
+    }
+
+    /// <summary>Credentials must never enter the plaintext transport.</summary>
+    [Test]
+    public void RequireHttpsForAuthorization()
+    {
+        var options = new FetchOptions
+        {
+            Transport = new Transport(),
+            Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", "secret")
+        };
+        Assert.ThrowsAsync<ArgumentException>(() =>
+            Repository.Factory.GetRemoteAsync(new Uri("http://example.org/repo"), options));
+    }
+
+    /// <summary>Reject nonpositive history depths before making a request.</summary>
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void RejectInvalidDepth(int depth) =>
+        Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => Repository.Factory.ClonePrimitiveAsync(
+            Url, Path.GetTempPath(), new CloneOptions { Depth = depth }));
+
+    /// <summary>Enforce the byte budget during reference discovery.</summary>
+    [Test]
+    public void LimitResponse()
+    {
+        var options = new FetchOptions
+        {
+            Transport = new Transport { Reply = _ => Packet("version 2") + Packet("ls-refs") + "0000" },
+            MaxResponseBytes = 5
+        };
+        Assert.ThrowsAsync<InvalidDataException>(() => Repository.Factory.GetRemoteAsync(Url, options));
+    }
 }

@@ -79,16 +79,31 @@ internal static class GitPaths
 // Keep incomplete results on the destination volume and publish once.
 internal sealed class NewDirectory : IDisposable
 {
-    private readonly string destination;
+    private readonly string? destination;
     internal readonly string Root;
     private bool published;
 
-    internal NewDirectory(string path)
+    internal NewDirectory(string path) : this(path, false)
     {
-        destination = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var parent = Path.GetDirectoryName(destination);
-        if (string.IsNullOrEmpty(parent) || File.Exists(destination) || Directory.Exists(destination))
-            throw new IOException("The destination must be a new directory.");
+    }
+
+    internal static NewDirectory Temporary(string parent) => new(parent, true);
+
+    private NewDirectory(string path, bool temporary)
+    {
+        var parent = Path.GetFullPath(path);
+        if (!temporary)
+        {
+            destination = parent.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            // A path ending in .git is interpreted as the metadata root by
+            // RepositoryFactory. Never nest a new clone or export inside it.
+            if (destination.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Any(part => part.TrimEnd(' ', '.').Equals(".git", StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("The destination cannot be inside Git metadata.");
+            parent = Path.GetDirectoryName(destination);
+            if (string.IsNullOrEmpty(parent) || File.Exists(destination) || Directory.Exists(destination))
+                throw new IOException("The destination must be a new directory.");
+        }
         Root = Path.Combine(parent!, ".gitreader-" + Guid.NewGuid().ToString("N"));
         if (File.Exists(Root) || Directory.Exists(Root))
             throw new IOException("Temporary directory already exists.");
@@ -98,7 +113,7 @@ internal sealed class NewDirectory : IDisposable
     internal void Publish(CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        Directory.Move(Root, destination);
+        Directory.Move(Root, destination ?? throw new InvalidOperationException());
         published = true;
     }
 
