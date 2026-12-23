@@ -19,6 +19,7 @@ using System.Threading.Tasks;
 
 namespace GitReader.Tests;
 
+/// <summary>Remote discovery, publication and update safety.</summary>
 [TestFixture]
 public sealed class FetchTests
 {
@@ -41,6 +42,9 @@ public sealed class FetchTests
     private static string Packet(string line) =>
         (Encoding.UTF8.GetByteCount(line) + 5).ToString("x4") + line + "\n";
 
+    /// <summary>Read the default branch and both tag IDs using discovery alone.</summary>
+    /// <param name="format">Advertised object format.</param>
+    /// <param name="length">Hexadecimal ID length.</param>
     [TestCase("sha1", 40)]
     [TestCase("sha256", 64)]
     public async Task ListReferences(string format, int length)
@@ -69,6 +73,8 @@ public sealed class FetchTests
         Assert.That(remote.Tags[0].Peeled, Is.EqualTo(Hash.Parse(id)));
     }
 
+    /// <summary>Invalid URLs must not reach the transport.</summary>
+    /// <param name="url">Unsupported URL.</param>
     [TestCase("ssh://example.org/repo")]
     [TestCase("git://example.org/repo")]
     [TestCase("file:///tmp/repo")]
@@ -78,11 +84,14 @@ public sealed class FetchTests
         Assert.ThrowsAsync<ArgumentException>(() => Repository.Factory.GetRemoteAsync(
             new Uri(url), new FetchOptions { Transport = new Transport() }));
 
+    /// <summary>Cancel before sending the discovery request.</summary>
     [Test]
     public void CancelDiscovery() =>
         Assert.CatchAsync<OperationCanceledException>(() =>
             Repository.Factory.GetRemoteAsync(Url, ct: new CancellationToken(true)));
 
+    /// <summary>Reject invalid lengths and incomplete data.</summary>
+    /// <param name="packet">Malformed packet.</param>
     [TestCase("0003")]
     [TestCase("ffff")]
     [TestCase("0010bad")]
@@ -91,11 +100,14 @@ public sealed class FetchTests
         Assert.ThrowsAsync<InvalidDataException>(() => Repository.Factory.GetRemoteAsync(
             Url, new FetchOptions { Transport = new Transport { Reply = _ => packet } }));
 
+    /// <summary>Report legacy advertisements as unsupported.</summary>
     [Test]
     public void RejectLegacyProtocol() =>
         Assert.ThrowsAsync<NotSupportedException>(() => Repository.Factory.GetRemoteAsync(
             Url, new FetchOptions { Transport = new Transport { Reply = _ => Packet("# service=git-upload-pack") } }));
 
+    /// <summary>Refuse reference names that cannot be safely stored.</summary>
+    /// <param name="name">Untrusted branch name.</param>
     [TestCase("../outside")]
     [TestCase("topic/.git/config")]
     [TestCase("temp.lock")]
@@ -107,6 +119,7 @@ public sealed class FetchTests
     public void RejectUnsafeBranch(string name) =>
         Assert.Throws<InvalidDataException>(() => GitPaths.CheckRef(name));
 
+    /// <summary>Keep the unborn HEAD and create an index only on request.</summary>
     [Test]
     public async Task CloneEmptyRepository()
     {
@@ -124,6 +137,10 @@ public sealed class FetchTests
             Assert.That(File.ReadAllText(Path.Combine(root, ".git", "HEAD")), Is.EqualTo("ref: refs/heads/new\n"));
             Assert.That(repository.RemoteUrls["origin"], Is.EqualTo(Url.AbsoluteUri));
             Assert.ThrowsAsync<IOException>(() => Repository.Factory.ClonePrimitiveAsync(Url, root, options));
+            options.Checkout = true;
+            var child = Path.Combine(root, "empty");
+            using var empty = await Repository.Factory.ClonePrimitiveAsync(Url, child, options);
+            Assert.That(File.Exists(Path.Combine(child, ".git", "index")), Is.True);
         }
         finally
         {
@@ -132,6 +149,8 @@ public sealed class FetchTests
         }
     }
 
+    /// <summary>Remove private data after interruption.</summary>
+    /// <param name="cancel">Use cancellation instead of a server error.</param>
     [TestCase(true)]
     [TestCase(false)]
     public void InterruptedCloneIsNotPublished(bool cancel)
@@ -167,6 +186,8 @@ public sealed class FetchTests
         }
     }
 
+    /// <summary>Preserve existing references on aborted updates.</summary>
+    /// <param name="scenario">Interruption or conflict to reproduce.</param>
     [TestCase("conflict")]
     [TestCase("lock")]
     [TestCase("rewind")]

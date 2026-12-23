@@ -19,6 +19,7 @@ using System.Threading;
 
 namespace GitReader.Tests;
 
+/// <summary>Verify object reconstruction independently of the HTTP transport.</summary>
 [TestFixture]
 public sealed class PackIndexFetchTests
 {
@@ -62,6 +63,7 @@ public sealed class PackIndexFetchTests
         }
     }
 
+    /// <summary>Index a chain whose base appears last.</summary>
     [Test]
     public void ResolvesForwardReferenceAndOffsetDelta()
     {
@@ -75,6 +77,7 @@ public sealed class PackIndexFetchTests
             index.Skip(1032 + 20 * i).Take(20).SequenceEqual(expected)), Is.True);
     }
 
+    /// <summary>Reject broken framing, checksums, bases and excess output.</summary>
     [Test]
     public void RejectsInvalidPacks()
     {

@@ -21,6 +21,12 @@ namespace GitReader.Fetch;
 /// <summary>Exports a complete commit without updating any Git references.</summary>
 public static class TreeExport
 {
+#if NET8_0_OR_GREATER
+    internal static bool CanSetMode => !OperatingSystem.IsWindows();
+#else
+    internal static bool CanSetMode => false;
+#endif
+
     /// <summary>Exports raw blob contents to a new directory. Submodules become empty directories.</summary>
     /// <param name="commit">Commit in an open repository.</param>
     /// <param name="path">New destination directory.</param>
@@ -54,7 +60,7 @@ public static class TreeExport
     // Inspect every tree before writing any files. In particular never follow
     // an entry that a previous tree component could have created as a link.
     internal static async Task WriteAsync(Repository repository, Hash root, string destination,
-        long remaining, CancellationToken ct)
+        long remaining, CancellationToken ct, CheckoutIndex? checkout = null)
     {
         var pending = new Stack<(Hash Tree, string Prefix)>();
         pending.Push((root, ""));
@@ -80,11 +86,13 @@ public static class TreeExport
                         break;
                     case 0x81a4: // 100644
                     case 0x81ed: // 100755
-                    case 0xe000: // 160000
+                    case 0xe000 when checkout == null: // 160000
                         break;
                     default:
                         throw new NotSupportedException($"Cannot export mode {Convert.ToString((int)child.Modes, 8)}.");
                 }
+                if (checkout != null && child.Name.Equals(".gitattributes", StringComparison.OrdinalIgnoreCase))
+                    await CheckoutIndex.CheckAttributesAsync(repository, child.Hash, ct);
                 entries.Add((name, child));
             }
         }
@@ -110,8 +118,9 @@ public static class TreeExport
                 remaining -= read;
                 await file.WriteAsync(buffer, 0, read, ct);
             }
+            checkout?.Add(name, entry, file.Length);
 #if NET8_0_OR_GREATER
-            if (!OperatingSystem.IsWindows() && (entry.Modes & PrimitiveModeFlags.OwnerExecute) != 0)
+            if (CanSetMode && (entry.Modes & PrimitiveModeFlags.OwnerExecute) != 0)
             {
                 var mode = File.GetUnixFileMode(path);
                 File.SetUnixFileMode(path, mode | (UnixFileMode)(((int)mode & 0x124) >> 2));

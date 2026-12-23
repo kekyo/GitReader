@@ -86,4 +86,24 @@ public sealed class ExportFetchTests
             Assert.ThrowsAsync<InvalidDataException>(() => last.ExportAsync(dir));
         Assert.That(Directory.GetFileSystemEntries(root), Is.EquivalentTo(new[] { Repo }));
     }
+
+    /// <summary>Only raw blobs can be checked out. Filters and text conversion must not run.</summary>
+    [TestCase("*.dat filter=lfs diff=lfs merge=lfs -text")]
+    [TestCase("* text=auto")]
+    [TestCase("* eol=crlf")]
+    [TestCase("file ident")]
+    [TestCase("file working-tree-encoding=UTF-16")]
+    public async Task RejectConversions(string attributes)
+    {
+        File.WriteAllText(Path.Combine(Repo, ".gitattributes"), attributes + "\n");
+        await Git("add .gitattributes");
+        await Git("-c user.name=Reader -c user.email=test@example.org commit -qm Attributes");
+        using var repo = await Repository.Factory.OpenPrimitiveAsync(Repo);
+        var id = (await repo.GetCurrentHeadReferenceAsync())!.Value.Target;
+        var tree = (await repo.GetCommitAsync(id))!.Value.TreeRoot;
+        var dir = Directory.CreateDirectory(Path.Combine(root, "checkout"));
+        Assert.ThrowsAsync<NotSupportedException>(() =>
+            TreeExport.WriteAsync(repo, tree, dir.FullName, 65536, default, new CheckoutIndex()));
+        Assert.That(dir.GetFileSystemInfos(), Is.Empty);
+    }
 }

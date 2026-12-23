@@ -49,6 +49,10 @@ for hash in sha1 sha256; do
         git -C "$repo" commit -qm Initial
         git -C "$repo" branch team/topic
         previous=$(git -C "$repo" rev-parse HEAD)
+        mkdir "$repo/bin"
+        echo run > "$repo/bin/実行"
+        chmod +x "$repo/bin/実行"
+        echo sibling > "$repo/bin.txt"
         for i in 1 2 3 4; do
             seq 1 5000 > "$repo/f$i"
             echo "$i" >> "$repo/f$i"
@@ -91,6 +95,13 @@ for hash in sha1 sha256; do
             test "$(git -C "$dest-single" for-each-ref --format='%(refname)' refs/remotes)" = refs/remotes/origin/team/topic
             test -z "$(git -C "$dest-single" tag)"
             git -C "$dest-single" fsck --full --strict
+            client clone "$url" "$dest-work" --checkout
+            test -s "$dest-work/.git/index"
+            test -x "$dest-work/bin/実行"
+            cmp "$dest-work/f1" "$repo/f1"
+            git -C "$dest-work" fsck --full --strict
+            test -z "$(git -C "$dest-work" status --porcelain)"
+            test "$(git -C "$dest-work" write-tree)" = "$(git -C "$repo" rev-parse 'HEAD^{tree}')"
         done <addresses
 
         echo Updated >> "$repo/hello"
@@ -117,6 +128,10 @@ for hash in sha1 sha256; do
             diff -u before after
             client fetch "$dest-single"
             test "$(git -C "$dest-single" for-each-ref --format='%(refname)' refs/remotes)" = refs/remotes/origin/team/topic
+            sha256sum "$dest-work/.git/index" "$dest-work/hello" >work
+            client fetch "$dest-work"
+            sha256sum -c --quiet work
+            test -z "$(git -C "$dest-work" status --porcelain)"
         done <addresses
     done
 done

@@ -18,6 +18,7 @@ if (args[0] == "clone")
 {
     var options = new CloneOptions
     {
+        Checkout = args.Contains("--checkout"),
         Branch = args.FirstOrDefault(x => x.StartsWith("--branch="))?.Substring(9),
         SingleBranch = args.Contains("--single")
     };
@@ -25,6 +26,12 @@ if (args[0] == "clone")
     using Repository cloned = args.Contains("--primitive") ?
         await Repository.Factory.ClonePrimitiveAsync(url, args[2], options) :
         await Repository.Factory.CloneStructureAsync(url, args[2], options);
+    if (options.Checkout && cloned is StructuredRepository working)
+    {
+        var status = await working.GetWorkingDirectoryStatusAsync();
+        if (status.StagedFiles.Count + status.UnstagedFiles.Count + status.UntrackedFiles.Count != 0)
+            throw new InvalidDataException("Checkout has changes.");
+    }
     Console.WriteLine(cloned.ObjectFormat);
     return;
 }

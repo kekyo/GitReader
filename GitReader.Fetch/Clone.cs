@@ -44,6 +44,7 @@ internal static class Clone
         var sha256 = remote.ObjectFormat == ObjectFormat.Sha256;
         GitPaths.Write(git, "config",
             "[core]\n\trepositoryformatversion = " + (sha256 ? "1" : "0") + "\n\tbare = false\n" +
+            (options.Checkout ? "\tautocrlf = false\n" + (TreeExport.CanSetMode ? "" : "\tfilemode = false\n") : "") +
             (sha256 ? "[extensions]\n\tobjectformat = sha256\n" : "") +
             $"[remote \"origin\"]\n\turl = \"{url.AbsoluteUri}\"\n" +
             $"\tfetch = \"+refs/heads/{selector}:refs/remotes/origin/{selector}\"\n" +
@@ -71,6 +72,18 @@ internal static class Clone
             }
             await ObjectGraph.CheckAsync(repository, branches, tags, ct);
             WriteRefs(git, branches, tags);
+            if (options.Checkout)
+            {
+                var index = new CheckoutIndex();
+                if (head != null)
+                {
+                    var commit = await repository.GetCommitAsync(head.Hash, ct) ??
+                        throw new InvalidDataException("Missing checkout commit.");
+                    await TreeExport.WriteAsync(repository, commit.TreeRoot, stage.Root,
+                        options.Transfer.MaxExpandedBytes, ct, index);
+                }
+                index.Write(git, remote.ObjectFormat, ct);
+            }
         }
         // Check that the final configuration and refs can be opened before publishing.
         using (await factory.OpenStructureAsync(stage.Root, ct)) { }

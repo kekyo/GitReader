@@ -18,6 +18,10 @@ public sealed class CloneOptions
     /// <summary>Download only the chosen branch and tags included with its history.</summary>
     public bool SingleBranch { get; set; }
 
+    /// <summary>Also materialize the initial commit and write the Git index. Defaults to false.</summary>
+    /// <remarks>Symbolic links, submodules, filters and text conversions are unsupported.</remarks>
+    public bool Checkout { get; set; }
+
     /// <summary>Communication, progress and resource limits.</summary>
     public FetchOptions Transfer { get; set; } = new();
 }
