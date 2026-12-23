@@ -104,4 +104,17 @@ public readonly struct PrimitiveWorkingDirectoryStatus : IEquatable<PrimitiveWor
     /// <returns>A string that represents the current instance.</returns>
     public override string ToString() =>
         $"Staged: {this.StagedFiles.Count}, Unstaged: {this.UnstagedFiles.Count}";
+
+    /// <summary>
+    /// Deconstructs a PrimitiveWorkingDirectoryStatus into its component parts.
+    /// </summary>
+    /// <param name="stagedFiles">The files staged for commit.</param>
+    /// <param name="unstagedFiles">The files with unstaged changes.</param>
+    public void Deconstruct(
+        out ReadOnlyArray<PrimitiveWorkingDirectoryFile> stagedFiles,
+        out ReadOnlyArray<PrimitiveWorkingDirectoryFile> unstagedFiles)
+    {
+        stagedFiles = this.StagedFiles;
+        unstagedFiles = this.UnstagedFiles;
+    }
 }

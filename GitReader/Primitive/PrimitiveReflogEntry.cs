@@ -139,4 +139,23 @@ public readonly struct PrimitiveReflogEntry :
         reflogEntry = new(old, current, committer, message);
         return true;
     }
+
+    /// <summary>
+    /// Deconstructs a PrimitiveReflogEntry into its component parts.
+    /// </summary>
+    /// <param name="old">The old commit hash.</param>
+    /// <param name="current">The current commit hash.</param>
+    /// <param name="committer">The committer signature.</param>
+    /// <param name="message">The reflog message.</param>
+    public void Deconstruct(
+        out Hash old,
+        out Hash current,
+        out Signature committer,
+        out string message)
+    {
+        old = this.Old;
+        current = this.Current;
+        committer = this.Committer;
+        message = this.Message;
+    }
 }

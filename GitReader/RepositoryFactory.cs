@@ -8,10 +8,11 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using GitReader.IO;
+using GitReader.Internal;
 using GitReader.Primitive;
 using GitReader.Structures;
-using System.Threading;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace GitReader;
 
@@ -55,10 +56,16 @@ public sealed class RepositoryFactory
     /// <param name="concurrentScope">Concurrent scope.</param>
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns a PrimitiveRepository instance.</returns>
-    public Task<PrimitiveRepository> OpenPrimitiveAsync(
-        string path, IFileSystem fileSystem, IConcurrentScope concurrentScope, CancellationToken ct = default) =>
-        PrimitiveRepositoryFacade.OpenPrimitiveAsync(
-            path, fileSystem, concurrentScope, ct);
+    public async Task<PrimitiveRepository> OpenPrimitiveAsync(
+        string path, IFileSystem fileSystem, IConcurrentScope concurrentScope, CancellationToken ct = default)
+    {
+        var (gitPath, alternativePaths, workingPath) = await RepositoryAccessor.DetectLocalRepositoryPathAsync(
+            path, fileSystem, ct);
+        var repository = await PrimitiveRepository.OpenAsync(
+            gitPath, alternativePaths, fileSystem, concurrentScope, ct);
+        repository.workingPath = workingPath;
+        return repository;
+    }
 
     /// <summary>
     /// Opens a structured repository at the specified path using the default file system.

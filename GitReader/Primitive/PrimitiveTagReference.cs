@@ -101,4 +101,23 @@ public readonly struct PrimitiveTagReference :
     /// <returns>A string representation of the primitive tag reference.</returns>
     public override string ToString() =>
         $"{this.Name}: {this.ObjectOrCommitHash}{(this.CommitHash is { } ct ? $" [{ct}]" : "")}";
+
+    /// <summary>
+    /// Deconstructs a PrimitiveTagReference into its component parts.
+    /// </summary>
+    /// <param name="name">The name of the tag reference.</param>
+    /// <param name="relativePath">The relative path of the tag reference.</param>
+    /// <param name="objectOrCommitHash">The object or commit hash.</param>
+    /// <param name="commitHash">The commit hash if this is an annotated tag.</param>
+    public void Deconstruct(
+        out string name,
+        out string relativePath,
+        out Hash objectOrCommitHash,
+        out Hash? commitHash)
+    {
+        name = this.Name;
+        relativePath = this.RelativePath;
+        objectOrCommitHash = this.ObjectOrCommitHash;
+        commitHash = this.CommitHash;
+    }
 }

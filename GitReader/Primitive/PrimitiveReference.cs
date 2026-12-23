@@ -97,4 +97,20 @@ public readonly struct PrimitiveReference : IEquatable<PrimitiveReference>
     /// <returns>The target Hash of the reference.</returns>
     public static implicit operator Hash(PrimitiveReference reference) =>
         reference.Target;
+
+    /// <summary>
+    /// Deconstructs a PrimitiveReference into its component parts.
+    /// </summary>
+    /// <param name="name">The name of the reference.</param>
+    /// <param name="relativePath">The relative path of the reference.</param>
+    /// <param name="target">The target hash of the reference.</param>
+    public void Deconstruct(
+        out string name,
+        out string relativePath,
+        out Hash target)
+    {
+        name = this.Name;
+        relativePath = this.RelativePath;
+        target = this.Target;
+    }
 }

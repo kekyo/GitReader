@@ -222,6 +222,22 @@ public readonly struct PrimitiveTreeEntry : IEquatable<PrimitiveTreeEntry>
     /// <returns>The hash of the entry.</returns>
     public static implicit operator Hash(PrimitiveTreeEntry entry) =>
         entry.Hash;
+
+    /// <summary>
+    /// Deconstructs a PrimitiveTreeEntry into its component parts.
+    /// </summary>
+    /// <param name="hash">The entry hash.</param>
+    /// <param name="name">The entry name.</param>
+    /// <param name="modes">The entry mode flags.</param>
+    public void Deconstruct(
+        out Hash hash,
+        out string name,
+        out PrimitiveModeFlags modes)
+    {
+        hash = this.Hash;
+        name = this.Name;
+        modes = this.Modes;
+    }
 }
 
 /// <summary>
@@ -301,4 +317,17 @@ public readonly struct PrimitiveTree : IEquatable<PrimitiveTree>
     /// <returns>The hash of the tree.</returns>
     public static implicit operator Hash(PrimitiveTree tree) =>
         tree.Hash;
+
+    /// <summary>
+    /// Deconstructs a PrimitiveTree into its component parts.
+    /// </summary>
+    /// <param name="hash">The tree hash.</param>
+    /// <param name="children">The child entries of the tree.</param>
+    public void Deconstruct(
+        out Hash hash,
+        out ReadOnlyArray<PrimitiveTreeEntry> children)
+    {
+        hash = this.Hash;
+        children = this.Children;
+    }
 }

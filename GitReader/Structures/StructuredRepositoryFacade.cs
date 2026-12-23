@@ -116,7 +116,7 @@ internal static class StructuredRepositoryFacade
             }
         }
         var resolved = await repository.concurrentScope.WhenAll(ct,
-            unique.Select(async reference => await PrimitiveRepositoryFacade.GetTagAsync(
+            unique.Select(async reference => await RepositoryAccessor.ResolveTagAsync(
                 repository, reference, ct, includeAnnotation: false)));
 
         var tags = new Dictionary<string, Tag>(tagReferences.Length);
@@ -453,9 +453,9 @@ internal static class StructuredRepositoryFacade
         StructuredRepository repository, GlobFilter overrideGlobFilter, CancellationToken ct = default)
 #endif
     {
-        var primitiveStatus = await PrimitiveRepositoryFacade.GetWorkingDirectoryStatusAsync(
+        var primitiveStatus = await WorkingDirectoryAccessor.GetWorkingDirectoryStatusAsync(
             repository, ct);
-        var primitiveUntrackedFiles = await PrimitiveRepositoryFacade.GetUntrackedFilesAsync(
+        var primitiveUntrackedFiles = await WorkingDirectoryAccessor.GetUntrackedFilesAsync(
             repository, primitiveStatus, overrideGlobFilter, ct);
 
         var stagedFiles = primitiveStatus.StagedFiles.

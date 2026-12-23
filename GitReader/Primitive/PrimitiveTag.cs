@@ -117,4 +117,26 @@ public readonly struct PrimitiveTag : IEquatable<PrimitiveTag>
     /// <returns>The Hash of the tagged object.</returns>
     public static implicit operator Hash(PrimitiveTag tag) =>
         tag.Hash;
+
+    /// <summary>
+    /// Deconstructs a PrimitiveTag into its component parts.
+    /// </summary>
+    /// <param name="hash">The tag hash.</param>
+    /// <param name="type">The object type of the tag.</param>
+    /// <param name="name">The tag name.</param>
+    /// <param name="tagger">The tagger signature.</param>
+    /// <param name="message">The tag message.</param>
+    public void Deconstruct(
+        out Hash hash,
+        out ObjectTypes type,
+        out string name,
+        out Signature? tagger,
+        out string? message)
+    {
+        hash = this.Hash;
+        type = this.Type;
+        name = this.Name;
+        tagger = this.Tagger;
+        message = this.Message;
+    }
 }

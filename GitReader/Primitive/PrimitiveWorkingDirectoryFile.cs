@@ -99,4 +99,23 @@ public readonly struct PrimitiveWorkingDirectoryFile : IEquatable<PrimitiveWorki
     /// <returns>A string that represents the current instance.</returns>
     public override string ToString() =>
         $"{this.Status}: {this.Path}";
+
+    /// <summary>
+    /// Deconstructs a PrimitiveWorkingDirectoryFile into its component parts.
+    /// </summary>
+    /// <param name="path">The file path.</param>
+    /// <param name="status">The file status.</param>
+    /// <param name="indexHash">The hash in the index, if any.</param>
+    /// <param name="workingTreeHash">The hash in the working tree, if any.</param>
+    public void Deconstruct(
+        out string path,
+        out FileStatus status,
+        out Hash? indexHash,
+        out Hash? workingTreeHash)
+    {
+        path = this.Path;
+        status = this.Status;
+        indexHash = this.IndexHash;
+        workingTreeHash = this.WorkingTreeHash;
+    }
 } 

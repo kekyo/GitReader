@@ -7,6 +7,9 @@
 //
 ////////////////////////////////////////////////////////////////////////////
 
+using GitReader.Internal;
+using System.Threading.Tasks;
+using System.Threading;
 using System;
 
 namespace GitReader.Primitive;
@@ -104,4 +107,46 @@ public readonly struct PrimitiveWorktree : IEquatable<PrimitiveWorktree>
     /// <returns>A string that represents the current instance.</returns>
     public override string ToString() =>
         $"{this.Name}: {this.Path} ({this.Status})";
+
+    /// <summary>
+    /// Gets the head commit hash for the specified worktree.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the head commit hash, or null if not available.</returns>
+    public Task<Hash?> GetHeadAsync(
+        CancellationToken ct = default) =>
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+        WorktreeAccessor.GetWorktreeHeadAsync(this, ct).AsTask();
+#else
+        WorktreeAccessor.GetWorktreeHeadAsync(this, ct);
+#endif
+
+    /// <summary>
+    /// Gets the branch name for the specified worktree.
+    /// </summary>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns the branch name, or null if not available.</returns>
+    public Task<string?> GetBranchAsync(
+        CancellationToken ct = default) =>
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+        WorktreeAccessor.GetWorktreeBranchAsync(this, ct).AsTask();
+#else
+        WorktreeAccessor.GetWorktreeBranchAsync(this, ct);
+#endif
+
+    /// <summary>
+    /// Deconstructs a PrimitiveWorktree into its component parts.
+    /// </summary>
+    /// <param name="name">The worktree name.</param>
+    /// <param name="path">The worktree path.</param>
+    /// <param name="status">The worktree status.</param>
+    public void Deconstruct(
+        out string name,
+        out string path,
+        out WorktreeStatus status)
+    {
+        name = this.Name;
+        path = this.Path;
+        status = this.Status;
+    }
 } 

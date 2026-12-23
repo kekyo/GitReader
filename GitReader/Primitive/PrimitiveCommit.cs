@@ -8,8 +8,10 @@
 ////////////////////////////////////////////////////////////////////////////
 
 using GitReader.Collections;
-using System;
+using GitReader.IO;
+using GitReader.Internal;
 using System.Linq;
+using System;
 
 namespace GitReader.Primitive;
 
@@ -136,4 +138,84 @@ public readonly struct PrimitiveCommit : IEquatable<PrimitiveCommit>
     /// <returns>The Hash of the commit.</returns>
     public static implicit operator Hash(PrimitiveCommit commit) =>
         commit.Hash;
+
+    /// <summary>
+    /// Cracks the message of the specified commit into its subject and body.
+    /// </summary>
+    /// <param name="subject">The subject of the commit message.</param>
+    /// <param name="body">The body of the commit message.</param>
+    /// <remarks>
+    /// The subject line is the first line of the commit message. It is nearly as git command `git log --format=%s`.
+    /// The body is the rest of the commit message after the first blank line. It is nearly as git command `git log --format=%b`.
+    /// </remarks>
+    public void CrackMessage(
+        out string subject,
+        out string body) =>
+        Utilities.CrackGitMessage(this.Message, out subject, out body);
+
+    /// <summary>
+    /// Cracks the message of the specified commit into its subject and body.
+    /// </summary>
+    /// <returns>A PairResult containing the subject and body of the commit message.</returns>
+    /// <remarks>
+    /// The subject line is the first line of the commit message. It is nearly as git command `git log --format=%s`.
+    /// The body is the rest of the commit message after the first blank line. It is nearly as git command `git log --format=%b`.
+    /// </remarks>
+    public PairResult<string, string> CrackMessage()
+    {
+        this.CrackMessage(out var subject, out var body);
+        return new(subject, body);
+    }
+
+    /// <summary>
+    /// Deconstructs a PrimitiveCommit into its component parts.
+    /// </summary>
+    /// <param name="hash">The commit hash.</param>
+    /// <param name="treeRoot">The tree root hash.</param>
+    /// <param name="author">The author signature.</param>
+    /// <param name="committer">The committer signature.</param>
+    /// <param name="parents">The parent commit hashes.</param>
+    /// <param name="subject">The commit message subject.</param>
+    /// <param name="body">The commit message body.</param>
+    public void Deconstruct(
+        out Hash hash,
+        out Hash treeRoot,
+        out Signature author,
+        out Signature committer,
+        out ReadOnlyArray<Hash> parents,
+        out string subject,
+        out string body)
+    {
+        hash = this.Hash;
+        treeRoot = this.TreeRoot;
+        author = this.Author;
+        committer = this.Committer;
+        parents = this.Parents;
+        this.CrackMessage(out subject, out body);
+    }
+
+    /// <summary>
+    /// Deconstructs a PrimitiveCommit into its component parts.
+    /// </summary>
+    /// <param name="hash">The commit hash.</param>
+    /// <param name="treeRoot">The tree root hash.</param>
+    /// <param name="author">The author signature.</param>
+    /// <param name="committer">The committer signature.</param>
+    /// <param name="parents">The parent commit hashes.</param>
+    /// <param name="message">The commit message.</param>
+    public void Deconstruct(
+        out Hash hash,
+        out Hash treeRoot,
+        out Signature author,
+        out Signature committer,
+        out ReadOnlyArray<Hash> parents,
+        out string message)
+    {
+        hash = this.Hash;
+        treeRoot = this.TreeRoot;
+        author = this.Author;
+        committer = this.Committer;
+        parents = this.Parents;
+        message = this.Message;
+    }
 }
