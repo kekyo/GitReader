@@ -26,17 +26,20 @@ internal static class TestUtilities
 #endif
     }
     
+    internal static Task InitializeAsync(string path, ObjectFormat format) =>
+        RunGitCommandAsync(path, "-c init.defaultRefFormat=files -c init.defaultRefStorageFormat=files " +
+            $"init --object-format={(format == ObjectFormat.Sha256 ? "sha256" : "sha1")} --initial-branch=main");
+
     public static Task RunGitCommandAsync(string workingDirectory, string arguments) =>
-        RunGitCommandWithOutputAsync(workingDirectory, arguments);
+        arguments == "init" ? InitializeAsync(workingDirectory, ObjectFormat.Sha1) :
+            RunGitCommandWithOutputAsync(workingDirectory, arguments);
 
     public static async Task<string> RunGitCommandWithOutputAsync(string workingDirectory, string arguments)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = "git",
-            Arguments = arguments == "init" ?
-                "-c init.defaultRefFormat=files -c init.defaultRefStorageFormat=files init --object-format=sha1 --initial-branch=main" :
-                arguments,
+            Arguments = arguments,
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

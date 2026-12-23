@@ -389,10 +389,10 @@ internal static class RepositoryAccessor
                 switch (key)
                 {
                     case "tree":
-                        tree = Hash.Parse(operand);
+                        tree = repository.ObjectFormat.ReadHash(operand);
                         break;
                     case "parent":
-                        parents.Add(Hash.Parse(operand));
+                        parents.Add(repository.ObjectFormat.ReadHash(operand));
                         break;
                     case "author":
                         author = Signature.Parse(operand);
@@ -453,7 +453,7 @@ internal static class RepositoryAccessor
                 switch (key)
                 {
                     case "object":
-                        obj = Hash.Parse(operand);
+                        obj = repository.ObjectFormat.ReadHash(operand);
                         break;
                     case "type":
                         objectType = Utilities.TryParse<ObjectTypes>(operand, true, out var ot_) ?
@@ -553,19 +553,11 @@ internal static class RepositoryAccessor
 
                 start = index;
 
-                while (true)
-                {
-                    if (buffer[index++] == 0x00)
-                    {
-                        break;
-                    }
-
-                    if (index >= buffer.Length)
-                    {
-                        throw new InvalidDataException(
-                            $"Invalid tree object format: Step=3");
-                    }
-                }
+                while (index < buffer.Length && buffer[index] != 0)
+                    index++;
+                if (index == buffer.Length)
+                    throw new InvalidDataException("Invalid tree object format: Step=3");
+                index++;
 
                 var nameString = Utilities.UTF8.GetString(
                     buffer, start, index - start - 1);
@@ -575,14 +567,14 @@ internal static class RepositoryAccessor
                         $"Invalid tree object format: Step=4");
                 }
 
-                if ((index + 20) > buffer.Length)
+                if (buffer.Length - index < repository.ObjectFormat.ByteLength())
                 {
                     throw new InvalidDataException(
                         $"Invalid tree object format: Step=5");
                 }
 
                 var dataHash = new Hash(buffer, index, repository.ObjectFormat);
-                index += 20;
+                index += dataHash.ByteLength;
 
                 children.Add(new(dataHash, nameString, modeFlags));
             }

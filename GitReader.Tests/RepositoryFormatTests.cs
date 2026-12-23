@@ -91,6 +91,38 @@ public sealed class RepositoryFormatTests
         });
     }
 
+    /// <summary>A repository must reject an ID of a different format at its source.</summary>
+    [TestCase("HEAD", "{0}\n")]
+    [TestCase("packed-refs", "{0} refs/heads/topic\n")]
+    [TestCase("packed-refs", "{1} refs/tags/v1\n^{0}\n")]
+    [TestCase("FETCH_HEAD", "{0}\t\ttag 'v1' of local\n")]
+    [TestCase("logs/HEAD", "{0} {0} Test <user@example.org> 1700000000 +0000\tmessage\n")]
+    [TestCase("logs/HEAD", "{1} {0} Test <user@example.org> 1700000000 +0000\tmessage\n")]
+    public void WrongFormatInFile(string file, string pattern)
+    {
+        CheckWrongFormat(file, pattern, true);
+        CheckWrongFormat(file, pattern, false);
+    }
+
+    private void CheckWrongFormat(string file, string pattern, bool sha256)
+    {
+        var path = Create("[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=" +
+            (sha256 ? "sha256" : "sha1"));
+        if (file == "logs/HEAD")
+            File.WriteAllText(Path.Combine(path, ".git", "HEAD"), new string('b', sha256 ? 64 : 40));
+        var target = Path.Combine(path, ".git", file);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, string.Format(pattern, new string('a', sha256 ? 40 : 64),
+            new string('b', sha256 ? 64 : 40)));
+        Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+            var head = await repository.GetCurrentHeadReferenceAsync();
+            if (head is { } reference)
+                await repository.GetRelatedReflogsAsync(reference);
+        });
+    }
+
     [Test]
     public async Task CheckSubmoduleFormatIndependently()
     {

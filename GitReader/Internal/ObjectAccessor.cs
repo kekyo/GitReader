@@ -20,6 +20,8 @@ namespace GitReader.Internal;
 
 internal sealed class ObjectAccessor : IDisposable
 {
+    // Four size bits followed by up to nine seven-bit groups.
+    private const int MaxSizeBytes = 10;
     private const int preloadBufferSize = 65536;
     private static readonly int maxStreamCache = 16;
 
@@ -244,7 +246,7 @@ internal sealed class ObjectAccessor : IDisposable
             var pack = file.Substring(0, file.Length - 4) + ".pack";
             var cached = previous == null ? null : Array.Find(previous, e => e.PackPath == pack);
             entries[i] = cached ?? new IndexEntry(pack,
-                await IndexReader.ReadIndexAsync(file, this.fileSystem, this.pool, ct));
+                await IndexReader.ReadIndexAsync(file, this.fileSystem, this.pool, format, ct));
         }
         // Only publish a complete snapshot. A failed or canceled load can be retried.
         ct.ThrowIfCancellationRequested();
@@ -474,7 +476,14 @@ internal sealed class ObjectAccessor : IDisposable
             fs.Seek((long)offset, SeekOrigin.Begin);
 
             using var preloadBuffer = this.pool.Take(preloadBufferSize);
-            var read = await fs.ReadAsync(preloadBuffer, 0, preloadBuffer.Length, ct);
+            // A short read may split the size varint or a REF_DELTA base ID.
+            var read = 0;
+            while (read < MaxSizeBytes + format.ByteLength())
+            {
+                var part = await fs.ReadAsync(preloadBuffer, read, preloadBuffer.Length - read, ct);
+                if (part == 0) break;
+                read += part;
+            }
             if (read == 0)
             {
                 Throw(1);
@@ -499,7 +508,9 @@ internal sealed class ObjectAccessor : IDisposable
                 case RawObjectTypes.OffsetDelta:
                     {
                         if (!TryGetVariableOffset(
-                            preloadBuffer, read, ref preloadIndex, out var referenceRelativeOffset))
+                            preloadBuffer, read, ref preloadIndex, out var referenceRelativeOffset) ||
+                            referenceRelativeOffset == 0 || referenceRelativeOffset > offset ||
+                            offset - referenceRelativeOffset < 12)
                         {
                             Throw(4);
                         }
@@ -544,15 +555,13 @@ internal sealed class ObjectAccessor : IDisposable
 
                 case RawObjectTypes.ReferenceDelta:
                     {
-                        if ((preloadIndex + 20) >= read)
+                        if (read - preloadIndex < format.ByteLength())
                         {
                             Throw(6);
                         }
 
-                        using var hashCode = this.pool.Take(20);
-                        Array.Copy(preloadBuffer, preloadIndex, hashCode, 0, hashCode.Length);
-                        preloadIndex += hashCode.Length;
-                        var referenceHash = new Hash(hashCode, 0, format);
+                        var referenceHash = new Hash(preloadBuffer, preloadIndex, format);
+                        preloadIndex += referenceHash.ByteLength;
 
                         var stream = new ConcatStream(
                             new PreloadedStream(preloadBuffer.Detach(), preloadIndex, read),
@@ -699,7 +708,7 @@ internal sealed class ObjectAccessor : IDisposable
     {
         ValidateHash(hash);
         HashSet<Hash>? seen = null;
-        using var header = this.pool.Take(32); // size varint plus a 20-byte base ID
+        using var header = this.pool.Take(MaxSizeBytes + format.ByteLength()); // size varint plus the base ID
         while (true)
         {
             ct.ThrowIfCancellationRequested();
@@ -757,7 +766,7 @@ internal sealed class ObjectAccessor : IDisposable
                     offset -= distance;
                     continue;
                 }
-                if (type != RawObjectTypes.ReferenceDelta || read - i < 20)
+                if (type != RawObjectTypes.ReferenceDelta || read - i < format.ByteLength())
                 {
                     throw new InvalidDataException($"Invalid delta header: {hash}");
                 }

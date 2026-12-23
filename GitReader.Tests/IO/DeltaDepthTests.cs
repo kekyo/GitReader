@@ -49,10 +49,11 @@ public sealed class DeltaDepthTests
     /// <summary>Read a tagged blob by offset or by object ID through a chain of deltas.</summary>
     [Test]
     public async Task ReadBlob(
+        [Values("delta-depth", "delta-formats/sha256-files")] string artifact,
         [Values("ofs", "ref")] string prefix, [Values("00", "01", "10", "50")] string depth)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(
-            RepositoryTestsSetUp.GetBasePath("delta-depth"));
+            RepositoryTestsSetUp.GetBasePath(artifact));
         var reference = await repository.GetTagReferenceAsync(prefix + depth);
         var tag = await repository.GetTagAsync(reference);
         Assert.That(tag.Type, Is.EqualTo(ObjectTypes.Blob));

@@ -104,6 +104,33 @@ public readonly unsafe struct Hash : IEquatable<Hash>
         }
     }
 
+    // The pack index keeps its IDs in file order. Compare directly without
+    // allocating a HashCode array or exposing this struct's memory layout.
+    internal int GetPrefix(bool twoBytes)
+    {
+        fixed (long* start = &hashCode0)
+        {
+            var bytes = (byte*)start;
+            return twoBytes ? (bytes[0] << 8) | bytes[1] : bytes[0];
+        }
+    }
+
+    internal int CompareTo(byte[] block, int offset)
+    {
+        fixed (long* start = &hashCode0)
+        {
+            var bytes = (byte*)start;
+            var length = ByteLength;
+            for (var i = 0; i < length; i++)
+            {
+                var difference = bytes[i] - block[offset + i];
+                if (difference != 0)
+                    return difference;
+            }
+            return 0;
+        }
+    }
+
     private string PrettyPrint =>
         this.ToString();
 

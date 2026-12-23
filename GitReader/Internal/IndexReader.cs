@@ -21,40 +21,37 @@ internal sealed class PackIndex
     // Keep each ID contiguous, even when the entire ID table exceeds 2 GiB.
     internal const int IdsPerBlock = 65536;
 
+    private readonly ObjectFormat format;
     private readonly int[] bounds;
     private readonly byte[][] ids;
     private readonly byte[] offsets;
     private readonly byte[] largeOffsets;
 
     internal PackIndex(
-        int[] bounds, byte[][] ids, byte[] offsets, byte[] largeOffsets)
+        ObjectFormat format, int[] bounds, byte[][] ids, byte[] offsets, byte[] largeOffsets)
     {
+        this.format = format;
         this.bounds = bounds;
         this.ids = ids;
         this.offsets = offsets;
         this.largeOffsets = largeOffsets;
     }
 
-    internal unsafe bool TryGetValue(Hash hash, out ulong offset)
+    internal bool TryGetValue(Hash hash, out ulong offset)
     {
-        // Hash is a packed, byte-for-byte copy of the ID. Taking the address
-        // of this local value avoids allocating a HashCode array per lookup.
-        var key = (byte*)&hash;
-        var prefix = bounds.Length == 257 ? key[0] : (key[0] << 8) | key[1];
+        if (hash.Format != format)
+            throw new ArgumentException("Object ID format does not match the index.", nameof(hash));
+
+        // Hash compares directly to on-disk bytes without allocating a HashCode array per lookup.
+        var prefix = hash.GetPrefix(bounds.Length != 257);
         var lo = bounds[prefix];
         var hi = bounds[prefix + 1];
         while (lo < hi)
         {
             var mid = lo + (hi - lo) / 2;
             var block = ids[mid / IdsPerBlock];
-            var start = mid % IdsPerBlock * ObjectFormat.Sha1.ByteLength();
-            var diff = 0;
-            for (var i = 0; i < ObjectFormat.Sha1.ByteLength(); i++)
-            {
-                diff = key[i] - block[start + i];
-                if (diff != 0)
-                    break;
-            }
+            var start = mid % IdsPerBlock * hash.ByteLength;
+            var diff = hash.CompareTo(block, start);
             if (diff < 0)
                 hi = mid;
             else if (diff > 0)
@@ -84,7 +81,7 @@ internal static class IndexReader
 
     // For large packs, narrow the binary search to the first two bytes.
     // The extra 256 KiB is independent of the number of objects.
-    private static unsafe int[]? ExpandFanout(byte[][] ids, int[] bounds, CancellationToken ct)
+    private static unsafe int[]? ExpandFanout(byte[][] ids, int[] bounds, int width, CancellationToken ct)
     {
         var result = new int[twoBytePrefixCount + 1];
         var prefix = 0;
@@ -96,7 +93,7 @@ internal static class IndexReader
             fixed (byte* start = block)
             {
                 var end = start + block.Length;
-                for (var p = start; p < end; p += ObjectFormat.Sha1.ByteLength())
+                for (var p = start; p < end; p += width)
                 {
                     var next = (p[0] << 8) | p[1];
                     if (next < prefix)
@@ -128,8 +125,9 @@ internal static class IndexReader
 #else
     public static async Task<PackIndex> ReadIndexAsync(
 #endif
-        string indexPath, IFileSystem fileSystem, BufferPool pool, CancellationToken ct)
+        string indexPath, IFileSystem fileSystem, BufferPool pool, ObjectFormat format, CancellationToken ct)
     {
+        var width = format.ByteLength();
         void Throw(int step) =>
             throw new InvalidDataException(
                 $"Broken index file: File={indexPath}, Step={step}");
@@ -176,7 +174,7 @@ internal static class IndexReader
 
         // Take object count from last fanout entry.
         var count = bounds[256];
-        if (fs.CanSeek && fs.Length - fs.Position < (long)count * (ObjectFormat.Sha1.ByteLength() + 8) + 2 * ObjectFormat.Sha1.ByteLength())
+        if (fs.CanSeek && fs.Length - fs.Position < (long)count * (width + 8) + 2 * width)
             Throw(5);
 
         // Read hash table. These blocks belong to the immutable index, not
@@ -185,7 +183,7 @@ internal static class IndexReader
         for (var i = 0; i < ids.Length; i++)
         {
             var n = Math.Min(PackIndex.IdsPerBlock, count - i * PackIndex.IdsPerBlock);
-            var block = new byte[n * ObjectFormat.Sha1.ByteLength()];
+            var block = new byte[n * width];
             await ReadFullyAsync(block, block.Length, 6);
             ids[i] = block;
         }
@@ -193,7 +191,7 @@ internal static class IndexReader
         // Only expand if there is at least one object per prefix on average.
         if (count >= twoBytePrefixCount)
         {
-            if (ExpandFanout(ids, bounds, ct) is { } expanded)
+            if (ExpandFanout(ids, bounds, width, ct) is { } expanded)
                 bounds = expanded;
             else
                 Throw(6);
@@ -201,7 +199,7 @@ internal static class IndexReader
         else
         {
             byte Prefix(int index) =>
-                ids[index / PackIndex.IdsPerBlock][index % PackIndex.IdsPerBlock * ObjectFormat.Sha1.ByteLength()];
+                ids[index / PackIndex.IdsPerBlock][index % PackIndex.IdsPerBlock * width];
 
             for (var i = 0; i < 256; i++)
             {
@@ -246,12 +244,12 @@ internal static class IndexReader
             }
         }
         if (largeCount > int.MaxValue / 8 ||
-            (fs.CanSeek && fs.Length - fs.Position < (long)largeCount * 8 + 2 * ObjectFormat.Sha1.ByteLength()))
+            (fs.CanSeek && fs.Length - fs.Position < (long)largeCount * 8 + 2 * width))
             Throw(9);
         if (largeCount != 0 && largest >= largeCount)
             Throw(10);
         var largeOffsets = new byte[largeCount * 8];
         await ReadFullyAsync(largeOffsets, largeOffsets.Length, 9);
-        return new PackIndex(bounds, ids, offsets, largeOffsets);
+        return new PackIndex(format, bounds, ids, offsets, largeOffsets);
     }
 }

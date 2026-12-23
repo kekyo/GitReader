@@ -20,8 +20,9 @@ namespace GitReader.Primitive;
 
 public sealed class WorkingDirectoryStatusTests
 {
-    [Test]
-    public async Task GetWorkingDirectoryStatusWithNonPackPrefixedPackIndex()
+    [TestCase(ObjectFormat.Sha1)]
+    [TestCase(ObjectFormat.Sha256)]
+    public async Task GetWorkingDirectoryStatusWithNonPackPrefixedPackIndex(ObjectFormat format)
     {
         var testPath = Path.GetFullPath(Path.Combine(Path.GetTempPath(), $"GitReader_WorkingDirTest_{System.Guid.NewGuid():N}"));
 
@@ -34,7 +35,7 @@ public sealed class WorkingDirectoryStatusTests
         {
             Directory.CreateDirectory(testPath);
 
-            await TestUtilities.RunGitCommandAsync(testPath, "init");
+            await TestUtilities.InitializeAsync(testPath, format);
             await TestUtilities.RunGitCommandAsync(testPath, "config user.email \"test@example.com\"");
             await TestUtilities.RunGitCommandAsync(testPath, "config user.name \"Test User\"");
 

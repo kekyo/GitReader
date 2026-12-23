@@ -267,6 +267,7 @@ public sealed class StructuredRepository : Repository
     /// <param name="ct">The cancellation token.</param>
     /// <returns>A task that returns the commit, or null if not found.</returns>
     /// <exception cref="InvalidDataException">The object exists but is not a valid commit.</exception>
+    /// <exception cref="ArgumentException">The ID format differs from this repository's format.</exception>
     public async Task<Commit?> GetCommitAsync(
         Hash commit, CancellationToken ct = default)
     {

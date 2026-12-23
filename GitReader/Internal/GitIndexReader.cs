@@ -73,11 +73,13 @@ internal static class GitIndexReader
         }
 
         var entries = new GitIndexEntry[entryCount];
-        using var entryBuffer = repository.pool.Take(62); // Minimum entry size
+        var flagsOffset = 40 + repository.ObjectFormat.ByteLength();
+        var fixedSize = flagsOffset + 2;
+        using var entryBuffer = repository.pool.Take(fixedSize); // Minimum entry size
 
         for (var entryIndex = 0; entryIndex < entryCount; entryIndex++)
         {
-            // Read fixed part of entry (62 bytes)
+            // Read fixed part of entry (62 or 74 bytes)
             read = await fs.ReadAsync(entryBuffer, 0, entryBuffer.Length, ct);
             if (read != entryBuffer.Length)
             {
@@ -116,12 +118,12 @@ internal static class GitIndexReader
             Utilities.MakeBigEndian(entryBuffer, 36, 4);
             var fileSize = BitConverter.ToUInt32(entryBuffer, 36);
 
-            // Object hash (20 bytes)
+            // Object hash (20 or 32 bytes)
             var objectHash = new Hash(entryBuffer, 40, repository.ObjectFormat);
 
             // Flags (2 bytes, big-endian)
-            Utilities.MakeBigEndian(entryBuffer, 60, 2);
-            var flags = BitConverter.ToUInt16(entryBuffer, 60);
+            Utilities.MakeBigEndian(entryBuffer, flagsOffset, 2);
+            var flags = BitConverter.ToUInt16(entryBuffer, flagsOffset);
 
             // Path length from flags
             var pathLength = flags & 0x0FFF;
@@ -170,8 +172,8 @@ internal static class GitIndexReader
             }
             
             // Skip padding to align to 8-byte boundary
-            var actualPathLength = pathLength < 0x0FFF ? pathLength : path.Length;
-            var totalEntryLength = 62 + actualPathLength + 1; // path + null terminator
+            var actualPathLength = pathLength < 0x0FFF ? pathLength : Utilities.UTF8.GetByteCount(path);
+            var totalEntryLength = fixedSize + actualPathLength + 1; // path + null terminator
             var padding = (8 - (totalEntryLength % 8)) % 8;
             
             // Check if we have enough bytes remaining in file

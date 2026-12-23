@@ -115,7 +115,7 @@ public readonly struct PrimitiveReflogEntry :
         var signature = (hashLength + 1) * 2;
         var tab = line.IndexOf('\t');
         var end = tab < 0 ? line.Length : tab;
-        if (end <= signature || line[hashLength] != ' ' || line[signature - 1] != ' ')
+        if (end <= signature || line[signature - 1] != ' ')
         {
             reflogEntry = default;
             return false;
