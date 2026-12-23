@@ -29,6 +29,14 @@ if (args[0] == "clone")
     return;
 }
 
+if (args[0] == "export")
+{
+    using var repository = await Repository.Factory.OpenStructureAsync(args[1]);
+    var selected = await repository.GetCommitAsync(Hash.Parse(args[2])) ?? throw new InvalidDataException();
+    await selected.ExportAsync(args[3]);
+    return;
+}
+
 if (args[0] == "read")
 {
     using var repository = await Repository.Factory.OpenStructureAsync(args[1]);

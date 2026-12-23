@@ -80,6 +80,12 @@ for hash in sha1 sha256; do
             grep -Fx "commit $previous" local
             client blob "$dest" "$(git -C "$repo" rev-parse HEAD:f1)" >blob
             cmp blob "$repo/f1"
+            client export "$dest" "$head" "$dest-files"
+            client export "$dest" "$previous" "$dest-old"
+            cmp "$dest-files/f1" "$repo/f1"
+            cmp "$dest-old/hello" "$repo/hello"
+            test ! -e "$dest-files/.git"
+            test ! -e "$dest-old/f1"
             client clone "$url" "$dest-single" --primitive --single --branch=team/topic
             test "$(git -C "$dest-single" rev-parse HEAD)" = "$previous"
             test "$(git -C "$dest-single" for-each-ref --format='%(refname)' refs/remotes)" = refs/remotes/origin/team/topic
