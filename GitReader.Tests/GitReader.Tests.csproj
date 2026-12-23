@@ -7,6 +7,7 @@
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Net.Http" />
   </ItemGroup>
 
   <ItemGroup>
@@ -17,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GitReader\GitReader.csproj" />
+    <ProjectReference Include="../GitReader.Fetch/GitReader.Fetch.csproj" />
   </ItemGroup>
 
   <ItemGroup>

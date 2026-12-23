@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net48;net481;netstandard2.0;net8.0;net9.0;net10.0;net11.0</TargetFrameworks>
+    <IsPackable>true</IsPackable>
+    <Description>Managed Smart HTTP clone and fetch for GitReader.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../GitReader/GitReader.csproj" />
+    <None Include="../Images/GitReader.100.png" Pack="true" PackagePath="" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.IO.Compression" />
+  </ItemGroup>
+</Project>

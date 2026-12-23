@@ -29,6 +29,7 @@ public abstract class Repository : IDisposable
     internal ObjectAccessor objectAccessor = null!;
     internal ReadOnlyDictionary<string, string> remoteUrls = null!;
     internal IReferenceStore references = null!;
+    internal System.Collections.Generic.HashSet<Hash>? shallowCommits;
     internal string WorktreeGitPath => TryingPathList[0];
     internal string workingPath;
 

@@ -37,18 +37,18 @@ internal static class ReftableReader
         return table;
     }
 
-    internal static uint Crc32(byte[] buffer, int count)
+    internal static uint Crc32(byte[] buffer, int count, int offset = 0, uint previous = 0)
     {
-        if ((uint)count > (uint)buffer.Length)
+        if ((uint)offset > (uint)buffer.Length || (uint)count > (uint)(buffer.Length - offset))
             throw new ArgumentOutOfRangeException(nameof(count));
 
-        var crc = uint.MaxValue;
+        var crc = ~previous;
         unsafe
         {
             fixed (byte* start = buffer)
             fixed (uint* table = crcTable)
             {
-                var p = start;
+                var p = start + offset;
                 for (var i = 0; i < count; i++)
                     crc = (crc >> 8) ^ table[(crc ^ *p++) & 0xff];
             }
@@ -87,7 +87,7 @@ internal static class ReftableReader
             base.Read(buffer, offset, Math.Min(count, 1));
     }
 
-    internal static uint Adler32(byte[] buffer, int offset, int end)
+    internal static uint Adler32(byte[] buffer, int offset, int end, uint previous = 1)
     {
         // The block length includes the header. Only [offset, end) was inflated.
         if ((uint)offset > (uint)buffer.Length)
@@ -95,8 +95,8 @@ internal static class ReftableReader
         if (end < offset || end > buffer.Length)
             throw new ArgumentOutOfRangeException(nameof(end));
 
-        uint a = 1;
-        uint b = 0;
+        uint a = previous & 0xffff;
+        uint b = previous >> 16;
         unsafe
         {
             fixed (byte* start = buffer)
