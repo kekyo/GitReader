@@ -10,5 +10,6 @@ echo "==========================================================="
 echo "Build GitReader"
 echo.
 
-dotnet build -p:Configuration=Release -p:Platform="Any CPU" -p:RestoreNoCache=True GitReader.sln
-dotnet pack -p:Configuration=Release -p:Platform="Any CPU" -o artifacts GitReader.sln
+dotnet build --no-incremental -p:Configuration=Release -p:Platform="Any CPU" -p:RestoreNoCache=True GitReader.sln
+if errorlevel 1 exit /b 1
+dotnet pack --no-build -p:Configuration=Release -p:Platform="Any CPU" -o artifacts GitReader.sln

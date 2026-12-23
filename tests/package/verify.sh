@@ -50,6 +50,17 @@ unzip -Z1 "$fetch" | grep -E '\.dll$|^lib/.*\.xml$' | sort > "$scratch/actual"
 diff -u "$scratch/expected" "$scratch/actual"
 unzip -p "$fetch" GitReader.Fetch.nuspec > "$scratch/Fetch.nuspec"
 test "$(grep -Fc "dependency id=\"GitReader\" version=\"[$version]\"" "$scratch/Fetch.nuspec")" = "${#frameworks[@]}"
+unzip -q "$fetch" 'lib/*' -d "$scratch"
+
+# RelaxVersioner embeds CommitId as a UTF-8 assembly attribute. A new nuspec
+# alone does not guarantee the incremental build regenerated every assembly.
+revision=$(git rev-parse HEAD)
+for file in "$scratch"/*.nuspec "$scratch"/lib/*/*.dll; do
+    if ! LC_ALL=C grep -aFq "$revision" "$file"; then
+        echo "Missing build revision $revision in $file" >&2
+        exit 1
+    fi
+done
 
 # Build outside the solution, with only the freshly packed NuGet feed.
 export NUGET_PACKAGES="$scratch/packages"
