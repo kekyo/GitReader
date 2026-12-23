@@ -168,10 +168,23 @@ public readonly unsafe struct Hash : IEquatable<Hash>
     /// Returns a string representation of the hash in lowercase hexadecimal format.
     /// </summary>
     /// <returns>A lowercase hexadecimal string representation of the hash.</returns>
-    public override string ToString() =>
-        BitConverter.ToString(this.HashCode).
-        Replace("-", string.Empty).
-        ToLowerInvariant();
+    public override string ToString()
+    {
+        const string digits = "0123456789abcdef";
+        var length = ByteLength;
+        var chars = new char[length * 2];
+        fixed (long* start = &hashCode0)
+        {
+            var bytes = (byte*)start;
+            for (var i = 0; i < length; i++)
+            {
+                var value = bytes[i];
+                chars[2 * i] = digits[value >> 4];
+                chars[2 * i + 1] = digits[value & 15];
+            }
+        }
+        return new string(chars);
+    }
 
     /// <summary>
     /// Implicitly converts a byte array to a Hash.

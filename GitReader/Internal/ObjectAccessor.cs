@@ -692,11 +692,11 @@ internal sealed class ObjectAccessor : IDisposable
         }
     }
 
-    private string GetObjectPath(Hash hash) =>
-        this.fileSystem.Combine(
-            this.objectsBasePath,
-            BitConverter.ToString(hash.HashCode, 0, 1).ToLowerInvariant(),
-            BitConverter.ToString(hash.HashCode, 1).Replace("-", string.Empty).ToLowerInvariant());
+    private string GetObjectPath(Hash hash)
+    {
+        var id = hash.ToString();
+        return this.fileSystem.Combine(this.objectsBasePath, id.Substring(0, 2), id.Substring(2));
+    }
 
     // A delta has the same type as its base. Follow headers iteratively so that
     // a deep chain needs neither the expanded contents nor a stream per level.

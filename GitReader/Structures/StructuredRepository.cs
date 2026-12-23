@@ -176,19 +176,20 @@ public sealed class StructuredRepository : Repository
         // Share only the type and final ID by peeled target. A tag's name
         // belongs to its ref and its annotation belongs to its outer object.
         var targets = new Dictionary<Hash, int>(tagReferences.Length);
-        var unique = new List<PrimitiveTagReference>();
-        foreach (var reference in tagReferences)
+        var unique = new List<int>();
+        for (var i = 0; i < tagReferences.Length; i++)
         {
+            var reference = tagReferences[i];
             var key = reference.CommitHash ?? reference.ObjectOrCommitHash;
             if (!targets.ContainsKey(key))
             {
                 targets.Add(key, unique.Count);
-                unique.Add(reference);
+                unique.Add(i);
             }
         }
         var resolved = await this.concurrentScope.WhenAll(ct,
-            unique.Select(async reference => await RepositoryAccessor.ResolveTagAsync(
-                this, reference, ct, includeAnnotation: false)));
+            unique.Select(async i => await RepositoryAccessor.ResolveTagAsync(
+                this, tagReferences[i], ct, includeAnnotation: false)));
 
         var tags = new Dictionary<string, Tag>(tagReferences.Length);
         var annotations = new Dictionary<Hash, Tag>();

@@ -78,6 +78,7 @@ public sealed class HashTests
         var sha256 = Hash.Zero(ObjectFormat.Sha256);
         Assert.IsTrue(sha1.IsZero && sha256.IsZero);
         Assert.IsFalse(default(Hash).IsZero);
+        Assert.AreEqual(string.Empty, default(Hash).ToString());
         Assert.AreEqual(new string('0', 40), sha1.ToString());
         Assert.AreEqual(new string('0', 64), sha256.ToString());
         var keys = new System.Collections.Generic.Dictionary<Hash, int>

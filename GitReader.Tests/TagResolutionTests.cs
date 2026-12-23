@@ -84,6 +84,21 @@ public sealed class TagResolutionTests(ObjectFormat format)
         Assert.That(set.Contains(first.Tags["alias"]), Is.False);
     }
 
+    /// <summary>Symbolic tags keep their own names. Skip aliases with no target.</summary>
+    [Test]
+    public async Task SymbolicTagNames()
+    {
+        await Git("tag direct");
+        await Git("symbolic-ref refs/tags/alias refs/tags/direct");
+        await Git("symbolic-ref refs/tags/broken refs/tags/absent");
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        var references = await primitive.GetTagReferencesAsync();
+        Assert.That(references.Select(r => r.Name), Is.EquivalentTo(new[] { "direct", "alias" }));
+        Assert.That(references[0].ObjectOrCommitHash, Is.EqualTo(references[1].ObjectOrCommitHash));
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        Assert.That(structured.Tags.Keys, Is.EquivalentTo(new[] { "direct", "alias" }));
+    }
+
     /// <summary>A ref still exists when its object is missing, but its type cannot be guessed.</summary>
     [TestCase(false)]
     [TestCase(true)]

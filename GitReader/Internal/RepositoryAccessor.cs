@@ -25,7 +25,14 @@ internal enum ReferenceTypes
     RemoteBranches,
 }
 
-internal readonly record struct HashResults(Hash Hash, string Name, Hash? Peeled);
+internal readonly record struct HashResults(Hash Hash, string Path, Hash? Peeled)
+{
+    // Only HEAD needs the short name of the resolved reference.
+    public string Name =>
+        Path.StartsWith("refs/heads/", StringComparison.Ordinal) ? Path.Substring(11) :
+        Path.StartsWith("refs/remotes/", StringComparison.Ordinal) ? Path.Substring(13) :
+        Path.StartsWith("refs/tags/", StringComparison.Ordinal) ? Path.Substring(10) : Path;
+}
 
 internal static class RepositoryAccessor
 {
@@ -163,7 +170,11 @@ internal static class RepositoryAccessor
         }
     }
 
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+    public static async ValueTask<HashResults?> ReadHashAsync(
+#else
     public static async Task<HashResults?> ReadHashAsync(
+#endif
         Repository repository, string name, CancellationToken ct, string? gitPath = null)
     {
         gitPath ??= repository.WorktreeGitPath;
@@ -180,10 +191,7 @@ internal static class RepositoryAccessor
             }
             if (value.Target == null)
             {
-                var shortName = name.StartsWith("refs/heads/", StringComparison.Ordinal) ? name.Substring(11) :
-                    name.StartsWith("refs/remotes/", StringComparison.Ordinal) ? name.Substring(13) :
-                    name.StartsWith("refs/tags/", StringComparison.Ordinal) ? name.Substring(10) : name;
-                return new(value.Hash, shortName, value.Peeled);
+                return new(value.Hash, name, value.Peeled);
             }
             seen ??= new();
             if (!seen.Add(name))
@@ -226,11 +234,18 @@ internal static class RepositoryAccessor
     {
         const string prefix = "refs/tags/";
         var names = await repository.references.GetNamesAsync(prefix, ct);
-        return (await repository.concurrentScope.WhenAll(ct, names.Select(async name =>
-            await ReadHashAsync(repository, name, ct) is { } value ?
-                new PrimitiveTagReference(name.Substring(prefix.Length), name, value.Hash, value.Peeled) :
-                default(PrimitiveTagReference?)))).
-            CollectValue(reference => reference).ToArray();
+        var references = new PrimitiveTagReference[names.Length];
+        await repository.concurrentScope.WhenAll(ct, names.Select(async (name, index) =>
+        {
+            if (await ReadHashAsync(repository, name, ct) is { } value)
+            {
+                references[index] = new PrimitiveTagReference(
+                    name.Substring(prefix.Length), name, value.Hash, value.Peeled);
+            }
+        }));
+        // Only copy the IDs if a dangling symbolic reference left an empty slot.
+        return references.All(r => r.Name != null) ?
+            references : references.Where(r => r.Name != null).ToArray();
     }
 
     //////////////////////////////////////////////////////////////////////////
