@@ -45,8 +45,14 @@ done
 if [[ ! -f "$out/depth/ready" ]]; then
     mkdir "$out/depth"
     cd "$out/depth"
-    unzip -q "$here/../../GitReader.Tests/artifacts/delta-depth.zip"
-    git refs migrate --ref-format=reftable --reflog
+    if [[ $hash == sha256 ]]; then
+        unzip -q "$here/../../GitReader.Tests/artifacts/delta-formats.zip" 'sha256-reftable/*'
+        mv sha256-reftable/.git .
+        rmdir sha256-reftable
+    else
+        unzip -q "$here/../../GitReader.Tests/artifacts/delta-depth.zip"
+        git refs migrate --ref-format=reftable --reflog
+    fi
     git pack-refs --all
     touch ready
 fi

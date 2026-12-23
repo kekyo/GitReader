@@ -34,7 +34,7 @@ verify_update() {
 # Run exactly the same operations in both backends, including the identity and clock.
 for storage in files reftable; do
     repo="$scratch/$storage"
-    git init -q --template= "--$format=$storage" -b main "$repo"
+    git init -q --template= --object-format="$hash" "--$format=$storage" -b main "$repo"
     cd "$repo"
     git config gc.auto 0
     echo base > file

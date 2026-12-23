@@ -12,7 +12,7 @@ echo "Report: $out ($oid)"
 mkdir "$out/expected" "$out/actual"
 # checkout-index honors .gitattributes (including eol=crlf and smudge filters).
 # Override them in a private Git directory to compare the original blob bytes.
-git init -q --template= --object-format=sha1 -b main "$out"
+git init -q --template= --object-format="$(git -C "$path" rev-parse --show-object-format)" -b main "$out"
 mkdir -p "$out/.git/info"
 git -C "$path" rev-parse --path-format=absolute --git-path objects > "$out/.git/objects/info/alternates"
 echo '* -text !eol -filter -ident -working-tree-encoding' > "$out/.git/info/attributes"
