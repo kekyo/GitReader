@@ -18,13 +18,15 @@ using static GitReader.Internal.ReftableFile;
 namespace GitReader.Internal;
 
 /// <summary>Exercises individual format checks without invalidating unrelated checksums.</summary>
-public sealed class ReftableCorruptionTests
+[TestFixture(ObjectFormat.Sha1)]
+[TestFixture(ObjectFormat.Sha256)]
+public sealed class ReftableCorruptionTests(ObjectFormat format)
 {
-    private static void Reject(byte[] bytes)
+    private void Reject(byte[] bytes)
     {
         using var stream = new MemoryStream(bytes);
         Assert.ThrowsAsync<InvalidDataException>(async () =>
-            await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(), default));
+            await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(format), default));
     }
 
     /// <summary>Keep the footer checksum valid while violating a record or block boundary.</summary>
@@ -45,9 +47,9 @@ public sealed class ReftableCorruptionTests
     [TestCase("reference-cut")]
     public void InvalidRecordSequence(string error)
     {
-        var file = new ReftableFile { Max = 2 };
-        var a = Reference("refs/heads/a", 1);
-        var b = Reference("refs/heads/b", 2);
+        var file = new ReftableFile(format) { Max = 2 };
+        var a = file.Reference("refs/heads/a", 1);
+        var b = file.Reference("refs/heads/b", 2);
         var name = Encoding.ASCII.GetBytes("refs/heads/a");
         switch (error)
         {
@@ -55,11 +57,11 @@ public sealed class ReftableCorruptionTests
             case "reverse": file.AddBlock('r', b, a); break;
             case "reverse-blocks": file.AddBlock('r', b); file.AddBlock('r', a); break;
             case "log-order":
-                file.AddBlock('g', Log("HEAD", 1, 0, 1, "first"), Log("HEAD", 2, 1, 2, "second"));
+                file.AddBlock('g', file.Log("HEAD", 1, 0, 1, "first"), file.Log("HEAD", 2, 1, 2, "second"));
                 break;
             case "log-blocks":
-                file.AddBlock('g', Log("HEAD", 1, 0, 1, "first"));
-                file.AddBlock('g', Log("HEAD", 2, 1, 2, "second"));
+                file.AddBlock('g', file.Log("HEAD", 1, 0, 1, "first"));
+                file.AddBlock('g', file.Log("HEAD", 2, 1, 2, "second"));
                 break;
             case "reference-cut":
                 file.AddBlock('r', a.Take(a.Length - 1).ToArray());
@@ -105,24 +107,26 @@ public sealed class ReftableCorruptionTests
     [TestCase("restart-interior")]
     [TestCase("restart-duplicate")]
     [TestCase("restart-past-end")]
+    [TestCase("footer-checksum")]
     public void InvalidBlock(string error)
     {
-        var file = new ReftableFile();
-        file.AddBlock('r', Reference("refs/heads/a", 1), Reference("refs/heads/b", 2));
+        var file = new ReftableFile(format);
+        file.AddBlock('r', file.Reference("refs/heads/a", 1), file.Reference("refs/heads/b", 2));
         if (error == "inverted-range") file.Min = 2;
         if (error == "exceeds-alignment") file.BlockSize = 64;
         var data = file.Build();
-        // v1 has a 68-byte footer, preceded here by two 3-byte restarts and a count.
-        var end = data.Length - 68;
+        // The footer repeats the header and follows two 3-byte restarts and a count.
+        var end = data.Length - file.HeaderSize - 44;
         switch (error)
         {
+            case "footer-checksum": data[data.Length - 1] ^= 1; break;
             case "header-copy": data[15] = 0; break;
-            case "short-block": data[27] = 29; break;
-            case "oversized-block": data[27]++; break;
+            case "short-block": data[file.HeaderSize + 3] = (byte)(file.HeaderSize + 5); break;
+            case "oversized-block": data[file.HeaderSize + 3]++; break;
             case "restart-count-zero": data[end - 1] = 0; break;
             case "restart-count-large": data[end - 2] = 255; break;
             case "restart-interior": data[end - 3]--; break;
-            case "restart-duplicate": data[end - 3] = 28; break;
+            case "restart-duplicate": data[end - 3] = (byte)(file.HeaderSize + 4); break;
             case "restart-past-end": data[end - 3] = 255; break;
         }
         Reject(data);
@@ -143,8 +147,8 @@ public sealed class ReftableCorruptionTests
     [TestCase("ref-after-index")]
     public void InvalidSections(string error)
     {
-        var file = new ReftableFile();
-        file.AddBlock('r', Reference("HEAD", 1));
+        var file = new ReftableFile(format);
+        file.AddBlock('r', file.Reference("HEAD", 1));
         var index = file.AddBlock('i', [.. Key(Encoding.ASCII.GetBytes("HEAD"), 0), 0]);
         file.Sections[0] = index;
         switch (error)
@@ -171,14 +175,14 @@ public sealed class ReftableCorruptionTests
                 file.Sections[2] = index;
                 break;
             case "wrong-log-offset":
-                file.Sections[3] = file.AddBlock('g', Log("HEAD", 1, 0, 1, "message")) + 1;
+                file.Sections[3] = file.AddBlock('g', file.Log("HEAD", 1, 0, 1, "message")) + 1;
                 break;
             case "log-index-before-log":
-                file.Sections[3] = file.AddBlock('g', Log("HEAD", 1, 0, 1, "message"));
+                file.Sections[3] = file.AddBlock('g', file.Log("HEAD", 1, 0, 1, "message"));
                 file.Sections[4] = index;
                 break;
             case "log-index-without-logs": file.Sections[4] = index; break;
-            case "ref-after-index": file.AddBlock('r', Reference("refs/heads/b", 2)); break;
+            case "ref-after-index": file.AddBlock('r', file.Reference("refs/heads/b", 2)); break;
         }
         Reject(file.Build());
     }
@@ -197,18 +201,18 @@ public sealed class ReftableCorruptionTests
     [TestCase("unknown-log-type")]
     public void InvalidRecord(string error)
     {
-        var file = new ReftableFile();
+        var file = new ReftableFile(format);
         var name = Encoding.ASCII.GetBytes("HEAD");
         switch (error)
         {
-            case "prefix": file.AddBlock('r', Reference("HEAD", 1), [.. Key([1], 1, 5), 0, .. Oid(2)]); break;
+            case "prefix": file.AddBlock('r', file.Reference("HEAD", 1), [.. Key([1], 1, 5), 0, .. file.Oid(2)]); break;
             case "suffix": file.AddBlock('r', [0, 120, 1]); break;
             case "truncated-integer": file.AddBlock('r', [.. Key(name, 0), 128]); break;
             case "overflow": file.AddBlock('r', [.. Key(name, 0), .. Enumerable.Repeat((byte)255, 10), 0]); break;
             case "unknown-type": file.AddBlock('r', [.. Key(name, 4), 0]); break;
             case "truncated-symbolic": file.AddBlock('r', [.. Key(name, 3), 0, 8, 1]); break;
             case "short-log-key": file.AddBlock('g', Key(name, 0)); break;
-            case "missing-separator": file.AddBlock('g', Key(Oid(1), 0)); break;
+            case "missing-separator": file.AddBlock('g', Key(file.Oid(1), 0)); break;
             case "nul-in-log-name": file.AddBlock('g', Key(LogKey("HE\0AD", 1), 0)); break;
             case "unknown-log-type": file.AddBlock('g', Key(LogKey("HEAD", 1), 2)); break;
         }
@@ -225,8 +229,8 @@ public sealed class ReftableCorruptionTests
     [TestCase(1UL, -1500)]
     public void InvalidDate(ulong seconds, int offset)
     {
-        var file = new ReftableFile();
-        file.AddBlock('g', Log("HEAD", 1, 0, 1, "message", seconds, offset));
+        var file = new ReftableFile(format);
+        file.AddBlock('g', file.Log("HEAD", 1, 0, 1, "message", seconds, offset));
         Reject(file.Build());
     }
 
@@ -238,15 +242,15 @@ public sealed class ReftableCorruptionTests
     [TestCase("checksum")]
     public void InvalidCompressedLog(string error)
     {
-        var file = new ReftableFile();
-        file.AddBlock('g', Log("HEAD", 1, 0, 1, "entry"));
+        var file = new ReftableFile(format);
+        file.AddBlock('g', file.Log("HEAD", 1, 0, 1, "entry"));
         var data = file.Build();
-        var end = data.Length - 68;
+        var end = data.Length - file.HeaderSize - 44;
         switch (error)
         {
-            case "truncated": data = [.. data.Take(37), .. data.Skip(end)]; break;
-            case "too-long": data[27]++; break;
-            case "too-short": data[27]--; break;
+            case "truncated": data = [.. data.Take(file.HeaderSize + 13), .. data.Skip(end)]; break;
+            case "too-long": data[file.HeaderSize + 3]++; break;
+            case "too-short": data[file.HeaderSize + 3]--; break;
             case "checksum": data[end - 1] ^= 1; break;
         }
         Reject(data);
@@ -256,15 +260,15 @@ public sealed class ReftableCorruptionTests
     [Test]
     public void TruncationAtEveryByte()
     {
-        var file = new ReftableFile { Version = 2 };
-        file.AddBlock('r', Reference("HEAD", 1));
-        file.Sections[3] = file.AddBlock('g', Log("HEAD", 1, 0, 1, "message"));
+        var file = new ReftableFile(format) { Version = 2 };
+        file.AddBlock('r', file.Reference("HEAD", 1));
+        file.Sections[3] = file.AddBlock('g', file.Log("HEAD", 1, 0, 1, "message"));
         var bytes = file.Build();
         for (var length = 0; length < bytes.Length; length++)
         {
             using var stream = new MemoryStream(bytes, 0, length, false);
             Assert.ThrowsAsync<InvalidDataException>(async () =>
-                await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(), default),
+                await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(format), default),
                 $"Truncated to {length} bytes");
         }
     }
@@ -279,7 +283,7 @@ public sealed class ReftableCorruptionTests
     [TestCase("a\0b.ref")]
     public void InvalidTableList(string? entry)
     {
-        var path = Path.Combine(CreateRepository(new ReftableFile()), ".git");
+        var path = Path.Combine(CreateRepository(new ReftableFile(format)), ".git");
         var list = Path.Combine(path, "reftable", "tables.list");
         if (entry == null)
         {
@@ -290,6 +294,6 @@ public sealed class ReftableCorruptionTests
             File.WriteAllText(list, entry + "\n");
         }
         Assert.ThrowsAsync<InvalidDataException>(async () =>
-            await ReftableStack.ReadAsync(path, new StandardFileSystem(4096), new BufferPool(), default));
+            await ReftableStack.ReadAsync(path, new StandardFileSystem(4096), new BufferPool(), format, default));
     }
 }

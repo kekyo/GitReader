@@ -10,6 +10,7 @@
 using GitReader.Internal;
 using GitReader.Primitive;
 using NUnit.Framework;
+using System;
 using System.IO;
 using System.Threading.Tasks;
 
@@ -44,12 +45,35 @@ public sealed class DeltaDepthTests
         }
     }
 
+    /// <summary>Concurrent queries must retain the format of each open repository.</summary>
+    [Test]
+    public async Task ConcurrentFormats()
+    {
+        using var sha1 = await Repository.Factory.OpenStructureAsync(
+            RepositoryTestsSetUp.GetBasePath("delta-depth"));
+        using var sha256 = await Repository.Factory.OpenStructureAsync(
+            RepositoryTestsSetUp.GetBasePath("delta-formats/sha256-reftable"));
+        var a = sha1.Tags["ref10"].ObjectHash;
+        var b = sha256.Tags["ref10"].ObjectHash;
+        Assert.That(a.Format, Is.EqualTo(ObjectFormat.Sha1));
+        Assert.That(b.Format, Is.EqualTo(ObjectFormat.Sha256));
+        Assert.ThrowsAsync<ArgumentException>(async () => await sha1.OpenRawObjectStreamAsync(b));
+        Assert.ThrowsAsync<ArgumentException>(async () => await sha256.OpenRawObjectStreamAsync(a));
+        var results = await Task.WhenAll(sha1.OpenRawObjectStreamAsync(a), sha256.OpenRawObjectStreamAsync(b));
+        foreach (var result in results)
+        {
+            using var reader = new StreamReader(result.Stream);
+            Assert.That(await reader.ReadToEndAsync(), Is.EqualTo("ref:10"));
+        }
+    }
+
     // Two packs verified with git verify-pack -v. Each delta copies the four
     // prefix bytes from its immediate predecessor and replaces both digits.
     /// <summary>Read a tagged blob by offset or by object ID through a chain of deltas.</summary>
     [Test]
     public async Task ReadBlob(
-        [Values("delta-depth", "delta-formats/sha256-files")] string artifact,
+        [Values("delta-depth", "delta-formats/sha1-reftable",
+            "delta-formats/sha256-files", "delta-formats/sha256-reftable")] string artifact,
         [Values("ofs", "ref")] string prefix, [Values("00", "01", "10", "50")] string depth)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(

@@ -21,7 +21,9 @@ using static GitReader.Internal.ReftableFile;
 namespace GitReader.Internal;
 
 /// <summary>Exercises snapshot boundaries at deterministic file operations.</summary>
-public sealed class ReftableConcurrencyTests
+[TestFixture(ObjectFormat.Sha1)]
+[TestFixture(ObjectFormat.Sha256)]
+public sealed class ReftableConcurrencyTests(ObjectFormat format)
 {
     // Delegate the real repository I/O except for the exact point at which
     // the test replaces a table, cancels a read or pauses a reader.
@@ -51,11 +53,11 @@ public sealed class ReftableConcurrencyTests
             inner.CreateTemporaryAsync(ct);
     }
 
-    private static ReftableFile Snapshot(byte id, string message)
+    private ReftableFile Snapshot(byte id, string message)
     {
-        var file = new ReftableFile { Min = id, Max = id };
-        file.AddBlock('r', Symbolic("HEAD", "refs/heads/main"), Reference("refs/heads/main", id));
-        file.Sections[3] = file.AddBlock('g', Log("HEAD", id, 0, id, message));
+        var file = new ReftableFile(format) { Min = id, Max = id };
+        file.AddBlock('r', Symbolic("HEAD", "refs/heads/main"), file.Reference("refs/heads/main", id));
+        file.Sections[3] = file.AddBlock('g', file.Log("HEAD", id, 0, id, message));
         return file;
     }
 
@@ -66,9 +68,9 @@ public sealed class ReftableConcurrencyTests
     [TestCase("table-0.ref")]
     public async Task CompactionDuringOpen(string removed)
     {
-        var delta = new ReftableFile { Min = 2, Max = 2 };
-        delta.AddBlock('r', Reference("refs/heads/main", 2), Reference("refs/heads/obsolete", 2));
-        delta.Sections[3] = delta.AddBlock('g', Log("HEAD", 2, 1, 2, "obsolete"));
+        var delta = new ReftableFile(format) { Min = 2, Max = 2 };
+        delta.AddBlock('r', delta.Reference("refs/heads/main", 2), delta.Reference("refs/heads/obsolete", 2));
+        delta.Sections[3] = delta.AddBlock('g', delta.Log("HEAD", 2, 1, 2, "obsolete"));
         var path = CreateRepository(Snapshot(1, "first"), delta);
         var directory = Path.Combine(path, ".git", "reftable");
         var replacement = Snapshot(3, "compacted");
@@ -85,7 +87,7 @@ public sealed class ReftableConcurrencyTests
 
         using var repository = await Repository.Factory.OpenStructureAsync(path, fileSystem);
         Assert.That(repository.Branches.Keys, Is.EqualTo(new[] { "main" }));
-        Assert.That(repository.Head!.Head, Is.EqualTo(new Hash(Oid(3))));
+        Assert.That(repository.Head!.Head, Is.EqualTo(new Hash(replacement.Oid(3))));
         var entry = (await repository.GetHeadReflogsAsync()).Single();
         Assert.That(entry.Message, Is.EqualTo("compacted"));
         Assert.That(entry.Commit, Is.EqualTo(repository.Head.Head));
@@ -142,7 +144,7 @@ public sealed class ReftableConcurrencyTests
         });
         using var reopened = await Repository.Factory.OpenPrimitiveAsync(path, fileSystem);
         var head = (await reopened.GetCurrentHeadReferenceAsync())!.Value;
-        Assert.That(head.Target, Is.EqualTo(new Hash(Oid(1))));
+        Assert.That(head.Target, Is.EqualTo(new Hash(snapshot.Oid(1))));
         Assert.That((await reopened.GetRelatedReflogsAsync(head)).Single().Message, Is.EqualTo("complete"));
     }
 
@@ -151,7 +153,8 @@ public sealed class ReftableConcurrencyTests
     [Test]
     public async Task ParallelSnapshots()
     {
-        var path = CreateRepository(Snapshot(1, "before"));
+        var snapshot = Snapshot(1, "before");
+        var path = CreateRepository(snapshot);
         var directory = Path.Combine(path, ".git", "reftable");
         var waiting = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -179,7 +182,7 @@ public sealed class ReftableConcurrencyTests
             await Task.WhenAll(Enumerable.Range(0, 4).Select(async _ =>
             {
                 using var after = await Repository.Factory.OpenStructureAsync(path);
-                Assert.That(after.Head!.Head, Is.EqualTo(new Hash(Oid(2))));
+                Assert.That(after.Head!.Head, Is.EqualTo(new Hash(snapshot.Oid(2))));
                 var entry = (await after.GetHeadReflogsAsync()).Single();
                 Assert.That(entry.Message, Is.EqualTo("after"));
                 Assert.That(entry.Commit, Is.EqualTo(after.Head.Head));
@@ -192,7 +195,7 @@ public sealed class ReftableConcurrencyTests
 
         using var overlapping = await pending;
         var head = (await overlapping.GetCurrentHeadReferenceAsync())!.Value;
-        Assert.That(head.Target, Is.EqualTo(new Hash(Oid(1))));
+        Assert.That(head.Target, Is.EqualTo(new Hash(snapshot.Oid(1))));
         Assert.That((await overlapping.GetRelatedReflogsAsync(head)).Single().Message, Is.EqualTo("before"));
         Assert.That(before.Head!.Head, Is.EqualTo(head.Target));
         Assert.That((await before.GetHeadReflogsAsync()).Single().Message, Is.EqualTo("before"));

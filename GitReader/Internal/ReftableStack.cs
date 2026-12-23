@@ -18,8 +18,9 @@ using System.Threading.Tasks;
 
 namespace GitReader.Internal;
 
-internal sealed class ReftableStack
+internal sealed class ReftableStack(ObjectFormat format)
 {
+    internal readonly ObjectFormat Format = format;
     public readonly Dictionary<string, ReferenceValue> References = new();
     private readonly HashSet<string> deleted = new();
 
@@ -83,13 +84,13 @@ internal sealed class ReftableStack
     }
 
     public static async Task<ReftableStack> ReadAsync(
-        string gitPath, IFileSystem fileSystem, BufferPool pool, CancellationToken ct)
+        string gitPath, IFileSystem fileSystem, BufferPool pool, ObjectFormat format, CancellationToken ct)
     {
         var directory = fileSystem.Combine(gitPath, "reftable");
         for (var attempt = 0; ; attempt++)
         {
             ct.ThrowIfCancellationRequested();
-            var stack = new ReftableStack();
+            var stack = new ReftableStack(format);
             try
             {
                 var names = await ReadListAsync(directory, fileSystem, ct);
