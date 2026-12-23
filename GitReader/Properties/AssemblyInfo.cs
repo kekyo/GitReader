@@ -9,5 +9,4 @@
 
 using System.Runtime.CompilerServices;
 
-[assembly: InternalsVisibleTo("GitReader")]
 [assembly: InternalsVisibleTo("GitReader.Tests")]
