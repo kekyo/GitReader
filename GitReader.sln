@@ -44,6 +44,10 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "gitwdstatus", "tests\gitwds
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "gitrefstest", "tests\gitrefstest\gitrefstest.csproj", "{B1A224DF-9865-40EB-8E40-66C5729C183D}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "GitReader.Fetch", "GitReader.Fetch\GitReader.Fetch.csproj", "{6532301E-F566-4897-9DB2-9908CBD15C7C}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "gitfetchtest", "tests\gitfetchtest\gitfetchtest.csproj", "{25275080-3BC2-4BE6-AB31-2DA92078E119}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -90,6 +94,14 @@ Global
 		{B1A224DF-9865-40EB-8E40-66C5729C183D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B1A224DF-9865-40EB-8E40-66C5729C183D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B1A224DF-9865-40EB-8E40-66C5729C183D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{6532301E-F566-4897-9DB2-9908CBD15C7C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{6532301E-F566-4897-9DB2-9908CBD15C7C}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{6532301E-F566-4897-9DB2-9908CBD15C7C}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{6532301E-F566-4897-9DB2-9908CBD15C7C}.Release|Any CPU.Build.0 = Release|Any CPU
+		{25275080-3BC2-4BE6-AB31-2DA92078E119}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{25275080-3BC2-4BE6-AB31-2DA92078E119}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{25275080-3BC2-4BE6-AB31-2DA92078E119}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{25275080-3BC2-4BE6-AB31-2DA92078E119}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -103,6 +115,7 @@ Global
 		{CC80205D-937B-43A6-AE69-FA99BE72177F} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
 		{A6EB5AB2-B237-41DB-BAAD-A232D48636C2} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
 		{B1A224DF-9865-40EB-8E40-66C5729C183D} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
+		{25275080-3BC2-4BE6-AB31-2DA92078E119} = {FA77DE1C-C141-4C03-AA63-DAFC2E624125}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {AD39B2E0-9F24-4605-A51C-FF43CCA98564}

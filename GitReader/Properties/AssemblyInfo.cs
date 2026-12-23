@@ -10,3 +10,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("GitReader.Tests")]
+[assembly: InternalsVisibleTo("GitReader.Fetch")]

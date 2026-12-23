@@ -12,8 +12,8 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 shopt -s nullglob
 packages=("$feed"/*.nupkg)
-if [[ ${#packages[@]} != 1 || ${packages[0]} != "$feed"/GitReader.[0-9]*.nupkg ]]; then
-    echo "Expected one GitReader package in $feed, found: ${packages[*]}" >&2
+if [[ ${#packages[@]} != 2 || ${packages[0]} != "$feed"/GitReader.[0-9]*.nupkg ]]; then
+    echo "Expected GitReader and GitReader.Fetch in $feed, found: ${packages[*]}" >&2
     exit 1
 fi
 package=${packages[0]}
@@ -34,14 +34,26 @@ for framework in "${frameworks[@]}"; do
     test -s "$scratch/lib/$framework/GitReader.xml"
     monop --refs -r:"$scratch/lib/$framework/GitReader.dll"
 done > "$scratch/references"
-if grep -iE 'GitReader\.Core|FSharp\.(GitReader|Core)' "$scratch/GitReader.nuspec" "$scratch/references"; then
+if grep -iE 'GitReader\.(Core|Fetch)|FSharp\.(GitReader|Core)' "$scratch/GitReader.nuspec" "$scratch/references"; then
     echo "Unexpected package or assembly dependency." >&2
     exit 1
 fi
 
+fetch="$feed/GitReader.Fetch.$version.nupkg"
+targets=$(dotnet msbuild GitReader.Fetch/GitReader.Fetch.csproj -nologo -getProperty:TargetFrameworks)
+IFS=';' read -ra frameworks <<< "$targets"
+for framework in "${frameworks[@]}"; do
+    echo "lib/$framework/GitReader.Fetch.dll"
+    echo "lib/$framework/GitReader.Fetch.xml"
+done | sort > "$scratch/expected"
+unzip -Z1 "$fetch" | grep -E '\.dll$|^lib/.*\.xml$' | sort > "$scratch/actual"
+diff -u "$scratch/expected" "$scratch/actual"
+unzip -p "$fetch" GitReader.Fetch.nuspec > "$scratch/Fetch.nuspec"
+test "$(grep -Fc "dependency id=\"GitReader\" version=\"[$version]\"" "$scratch/Fetch.nuspec")" = "${#frameworks[@]}"
+
 # Build outside the solution, with only the freshly packed NuGet feed.
 export NUGET_PACKAGES="$scratch/packages"
-for source in tests/package tests/gitrefstest samples/gitlog samples/gitexport; do
+for source in tests/package tests/gitrefstest samples/gitlog samples/gitexport tests/gitfetchtest; do
     name=${source##*/}
     project="$scratch/$name"
     mkdir "$project"
@@ -55,12 +67,15 @@ for source in tests/package tests/gitrefstest samples/gitlog samples/gitexport; 
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="GitReader" Version="[$(GitReaderVersion)]" />
+    <PackageReference Include="$(ReaderPackage)" Version="[$(GitReaderVersion)]" />
   </ItemGroup>
 </Project>
 PROJECT
-    dotnet build "$project" -c Release -o "$project/out" --source "$feed" -p:GitReaderVersion="$version"
+    dependency=GitReader
+    if [[ $name == gitfetchtest ]]; then dependency=GitReader.Fetch; fi
+    dotnet build "$project" -c Release -o "$project/out" --source "$feed" -p:GitReaderVersion="$version" -p:ReaderPackage="$dependency"
 done
+bash tests/gitfetchtest/verify.sh "$scratch/gitfetchtest/out/gitfetchtest.dll"
 
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 for hash in sha1 sha256; do
