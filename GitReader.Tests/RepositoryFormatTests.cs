@@ -27,6 +27,9 @@ public sealed class RepositoryFormatTests
         return path;
     }
 
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectFormat=sha256")]
+    [TestCase("[CORE]\nRepositoryFormatVERSION = \"1\"\n[Extensions] ; comment\nObjectFormat = \"sha256\" # comment")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions] # [ignored]\nobjectFormat=sha256")]
     [TestCase("")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=files")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=sha\\\n1")]
@@ -39,21 +42,23 @@ public sealed class RepositoryFormatTests
         using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
         Assert.That(await primitive.GetCurrentHeadReferenceAsync(), Is.Null);
         using var structured = await Repository.Factory.OpenStructureAsync(path);
+        var expected = config.Contains("sha256") ? ObjectFormat.Sha256 : ObjectFormat.Sha1;
+        Assert.That(structured.ObjectFormat, Is.EqualTo(expected));
+        Assert.That(primitive.ObjectFormat, Is.EqualTo(expected));
         Assert.That(structured.Head, Is.Null);
         Assert.That(structured.RemoteUrls["origin"], Is.EqualTo("https://example.com/test?x=y"));
     }
 
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectFormat=unknown", "objectformat")]
+    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\ncompatObjectFormat=sha256", "compatobjectformat")]
     [TestCase("[core]\nrepositoryFormatVersion=2", "repositoryformatversion")]
-    [TestCase("[CORE]\nRepositoryFormatVERSION = \"1\"\n[Extensions] ; comment\nObjectFormat = \"sha256\" # comment", "objectformat")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=other", "refstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=files:///somewhere", "refstorage")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nfuture=yes", "future")]
     [TestCase("[core]\nrepositoryformatversion=1\n[Extensions \"future\"]\nexample=yes", "extensions.future.example")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions.future]\nexample=yes", "extensions.future.example")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=other", "objectstorage")]
-    [TestCase("[core]\nrepositoryformatversion=1\n[extensions] # [ignored]\nobjectFormat=sha256", "objectformat")]
     [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectStorage=files:///other", "objectstorage")]
-    [TestCase("[core]\nrepositoryformatversion=1\n[extensions]\nobjectFormat=sha256\nrefStorage=reftable", "objectformat")]
     public void RejectUnsupportedFormatsBeforeReferences(string config, string key)
     {
         var path = Create(config);
@@ -86,6 +91,38 @@ public sealed class RepositoryFormatTests
         });
     }
 
+    /// <summary>A repository must reject an ID of a different format at its source.</summary>
+    [TestCase("HEAD", "{0}\n")]
+    [TestCase("packed-refs", "{0} refs/heads/topic\n")]
+    [TestCase("packed-refs", "{1} refs/tags/v1\n^{0}\n")]
+    [TestCase("FETCH_HEAD", "{0}\t\ttag 'v1' of local\n")]
+    [TestCase("logs/HEAD", "{0} {0} Test <user@example.org> 1700000000 +0000\tmessage\n")]
+    [TestCase("logs/HEAD", "{1} {0} Test <user@example.org> 1700000000 +0000\tmessage\n")]
+    public void WrongFormatInFile(string file, string pattern)
+    {
+        CheckWrongFormat(file, pattern, true);
+        CheckWrongFormat(file, pattern, false);
+    }
+
+    private void CheckWrongFormat(string file, string pattern, bool sha256)
+    {
+        var path = Create("[core]\nrepositoryformatversion=1\n[extensions]\nobjectformat=" +
+            (sha256 ? "sha256" : "sha1"));
+        if (file == "logs/HEAD")
+            File.WriteAllText(Path.Combine(path, ".git", "HEAD"), new string('b', sha256 ? 64 : 40));
+        var target = Path.Combine(path, ".git", file);
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        File.WriteAllText(target, string.Format(pattern, new string('a', sha256 ? 40 : 64),
+            new string('b', sha256 ? 64 : 40)));
+        Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+            var head = await repository.GetCurrentHeadReferenceAsync();
+            if (head is { } reference)
+                await repository.GetRelatedReflogsAsync(reference);
+        });
+    }
+
     [Test]
     public async Task CheckSubmoduleFormatIndependently()
     {
@@ -95,9 +132,9 @@ public sealed class RepositoryFormatTests
             "[core]\nrepositoryformatversion = 1\n[extensions]\nobjectformat = sha256");
         using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
         var entry = new PrimitiveTreeEntry(default, "child", PrimitiveModeFlags.SubModule);
-        Assert.ThrowsAsync<NotSupportedException>(async () =>
-        {
-            using var child = await repository.OpenSubModuleAsync(new[] { entry });
-        });
+        File.WriteAllText(Path.Combine(submodule.FullName, "HEAD"), "ref: refs/heads/topic\n");
+        using var child = await repository.OpenSubModuleAsync(new[] { entry });
+        Assert.That(child.ObjectFormat, Is.EqualTo(ObjectFormat.Sha256));
+        Assert.That(repository.ObjectFormat, Is.EqualTo(ObjectFormat.Sha1));
     }
 }

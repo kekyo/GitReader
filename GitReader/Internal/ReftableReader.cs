@@ -197,14 +197,21 @@ internal static class ReftableReader
             2 => 28,
             _ => throw new InvalidDataException($"Invalid reftable version: {header[4]}"),
         };
+        // Version 1 implies SHA-1. Each v2 table declares its own four-byte
+        // identifier, even when the only record is a symbolic HEAD.
+        var tableFormat = ObjectFormat.Sha1;
         if (headerSize == 28)
         {
             await ReadFullyAsync(stream, header, 24, 4, ct);
-            if (header[24] != 's' || header[25] != 'h' || header[26] != 'a' || header[27] != '1')
+            tableFormat = System.Text.Encoding.ASCII.GetString(header, 24, 4) switch
             {
-                throw new InvalidDataException("Reftable hash format does not match SHA-1.");
-            }
+                "sha1" => ObjectFormat.Sha1,
+                "s256" => ObjectFormat.Sha256,
+                _ => throw new InvalidDataException("Unknown reftable hash format.")
+            };
         }
+        if (tableFormat != stack.Format)
+            throw new InvalidDataException($"Reftable hash format does not match {stack.Format}.");
 
         var blockSize = ReftableBlock.UInt24(header, 5);
         var min = ReftableBlock.UInt64(header, 8);
@@ -254,7 +261,7 @@ internal static class ReftableReader
         var logs = Position(3);
         var logIndex = Position(4);
         var abbreviation = footer[headerSize + 15] & 31;
-        if (objects != 0 && (abbreviation < 2 || abbreviation > Hash.Size))
+        if (objects != 0 && (abbreviation < 2 || abbreviation > stack.Format.ByteLength()))
         {
             throw new InvalidDataException("Invalid reftable object ID length.");
         }

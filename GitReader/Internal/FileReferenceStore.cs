@@ -80,10 +80,7 @@ internal sealed class FileReferenceStore : IReferenceStore
             var hashCodeString = columns[0].Trim();
             var descriptorString = columns[2].Trim();
 
-            if (!Hash.TryParse(hashCodeString, out var hash))
-            {
-                continue;
-            }
+            var hash = repository.ObjectFormat.ReadHash(hashCodeString);
 
             var column0Separator = descriptorString.IndexOfAny(new[] { ' ', '\t' });
             if (column0Separator < 0)
@@ -153,32 +150,30 @@ internal sealed class FileReferenceStore : IReferenceStore
 
         var entries = new Dictionary<string, ReferenceValue>();
 
-        string? tagName = null;
+        string? previousName = null;
         while (await tr.ReadLineAsync(ct) is { } line)
         {
-            if (tagName != null && line.StartsWith("^", StringComparison.Ordinal) &&
-                Hash.TryParse(line.Substring(1), out var commitHash))
+            if (previousName != null && line.StartsWith("^", StringComparison.Ordinal))
             {
                 // Detected peeled-tag. The previous entry already holds the tag object.
-                entries[tagName] = new(entries[tagName].Hash, commitHash);
-                tagName = null;
+                var peeled = repository.ObjectFormat.ReadHash(line.Substring(1));
+                entries[previousName] = new(entries[previousName].Hash, peeled);
+                previousName = null;
                 continue;
             }
 
-            tagName = null;
-            var separator = line.IndexOf(' ');
-            if (separator <= 0 || !Hash.TryParse(line.Substring(0, separator), out var hash))
-            {
+            previousName = null;
+            if (line.Length == 0 || line[0] == '#')
                 continue;
-            }
+            var separator = line.IndexOf(' ');
+            if (separator <= 0)
+                throw new InvalidDataException("Invalid packed reference.");
+            var hash = repository.ObjectFormat.ReadHash(line.Substring(0, separator));
             var name = line.Substring(separator + 1);
             entries[name] = new(hash);
-            if (name.StartsWith("refs/tags/", StringComparison.Ordinal))
-            {
-                // Scheduled unspecified tag. Until a peeled entry follows, this
-                // may be a tag object or a commit. See GetStructuredTagsAsync().
-                tagName = name;
-            }
+            // Any ref can name a tag object. Until a peeled entry follows, this
+            // may be a tag object or a commit. See GetStructuredTagsAsync().
+            previousName = name;
         }
         return entries;
     }
@@ -210,7 +205,7 @@ internal sealed class FileReferenceStore : IReferenceStore
         {
             return new ReferenceValue(line.Substring(5));
         }
-        if (line == null || !Hash.TryParse(line, out var hash))
+        if (line == null || !Hash.TryParse(line, repository.ObjectFormat, out var hash))
         {
             throw new InvalidDataException($"Could not parse {name}.");
         }
@@ -253,10 +248,12 @@ internal sealed class FileReferenceStore : IReferenceStore
                 break;
             }
 
-            if (PrimitiveReflogEntry.TryParse(line, out var reflogEntry))
-            {
-                entries.Add(reflogEntry);
-            }
+            if (line.Length == 0)
+                continue;
+            if (!PrimitiveReflogEntry.TryParse(line, out var entry) ||
+                entry.Old.Format != repository.ObjectFormat)
+                throw new InvalidDataException($"Invalid reflog entry in {name}.");
+            entries.Add(entry);
         }
 
         return entries.ToArray();

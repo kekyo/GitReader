@@ -18,14 +18,16 @@ namespace GitReader.Internal;
 
 // Small test inputs assembled independently of the reader. Each record is
 // supplied as bytes so malformed fields can be tested with a valid footer.
-internal sealed class ReftableFile
+internal sealed class ReftableFile(ObjectFormat format)
 {
+    internal readonly ObjectFormat Format = format;
+    internal string Identifier = format == ObjectFormat.Sha256 ? "s256" : "sha1";
     private readonly List<byte> blocks = new();
     internal ulong Min = 1;
     internal ulong Max = 1;
     internal int BlockSize;
-    internal int Version = 1;
-    private int HeaderSize => Version == 1 ? 24 : 28;
+    internal int Version = format == ObjectFormat.Sha256 ? 2 : 1;
+    internal int HeaderSize => Version == 1 ? 24 : 28;
     internal readonly ulong[] Sections = new ulong[5];
 
     internal static byte[] BigEndian(ulong value, int width)
@@ -59,10 +61,10 @@ internal sealed class ReftableFile
     internal static byte[] Key(byte[] suffix, int type, int prefix = 0) =>
         [.. Varint((ulong)prefix), .. Varint((ulong)(suffix.Length * 8 + type)), .. suffix];
 
-    internal static byte[] Oid(byte value) =>
-        Enumerable.Repeat(value, 20).ToArray();
+    internal byte[] Oid(byte value) =>
+        Enumerable.Repeat(value, Format == ObjectFormat.Sha256 ? 32 : 20).ToArray();
 
-    internal static byte[] Reference(string name, byte value, ulong delta = 0) =>
+    internal byte[] Reference(string name, byte value, ulong delta = 0) =>
         [.. Key(Encoding.UTF8.GetBytes(name), 1), .. Varint(delta), .. Oid(value)];
 
     internal static byte[] Symbolic(string name, string target) =>
@@ -71,7 +73,7 @@ internal sealed class ReftableFile
     internal static byte[] LogKey(string name, ulong update) =>
         [.. Encoding.UTF8.GetBytes(name), 0, .. BigEndian(~update, 8)];
 
-    internal static byte[] Log(string name, ulong update, byte old, byte current,
+    internal byte[] Log(string name, ulong update, byte old, byte current,
         string message, ulong seconds = 1700000000, int offset = 0) =>
         [.. Key(LogKey(name, update), 1), .. Oid(old), .. Oid(current),
             .. Text("Git Reader"), .. Text("reader@example.com"), .. Varint(seconds),
@@ -129,7 +131,7 @@ internal sealed class ReftableFile
     {
         byte[] header = [.. Encoding.ASCII.GetBytes("REFT"), (byte)Version,
             .. BigEndian((ulong)BlockSize, 3), .. BigEndian(Min, 8), .. BigEndian(Max, 8),
-            .. Encoding.ASCII.GetBytes(Version == 1 ? "" : "sha1")];
+            .. Encoding.ASCII.GetBytes(Version == 1 ? "" : Identifier)];
         byte[] footer = [.. header, .. Sections.SelectMany(s => BigEndian(s, 8))];
         uint crc = uint.MaxValue;
         foreach (var value in footer)
@@ -148,7 +150,8 @@ internal sealed class ReftableFile
         var path = RepositoryTestsSetUp.GetBasePath(Guid.NewGuid().ToString("N"));
         var directory = Directory.CreateDirectory(Path.Combine(path, ".git", "reftable")).FullName;
         File.WriteAllText(Path.Combine(path, ".git", "config"),
-            "[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=reftable\n");
+            "[core]\nrepositoryformatversion=1\n[extensions]\nrefStorage=reftable\n" +
+            (files.Length > 0 && files[0].Format == ObjectFormat.Sha256 ? "objectformat=sha256\n" : ""));
         var names = new List<string>();
         foreach (var file in files)
         {

@@ -291,7 +291,7 @@ internal static class WorkingDirectoryAccessor
 #endif
     {
         using var fs = await repository.fileSystem.OpenAsync(filePath, false, ct);
-        return await Utilities.CalculateGitBlobHashAsync(fs, fs.Length, repository.pool, ct);
+        return await Utilities.CalculateGitBlobHashAsync(fs, fs.Length, repository.pool, repository.ObjectFormat, ct);
     }
 
     private readonly struct Status

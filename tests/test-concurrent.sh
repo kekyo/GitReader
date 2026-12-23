@@ -9,8 +9,9 @@ duration=${2:-1800}
 format=ref-format
 usage=$(git init -h 2>&1 || true)
 if [[ "$usage" == *--ref-storage-format* ]]; then format=ref-storage-format; fi
-for storage in files reftable; do
-    git init -q --template= "--$format=$storage" -b main "$out/$storage"
+repositories=(sha1-files sha1-reftable sha256-files sha256-reftable)
+for storage in "${repositories[@]}"; do
+    git init -q --template= --object-format="${storage%-*}" "--$format=${storage#*-}" -b main "$out/$storage"
     cd "$out/$storage"
     git config user.name Test
     git config user.email reader@example.org
@@ -34,7 +35,7 @@ progress=-1
 last=$SECONDS
 step=0
 while kill -0 "$pid" 2>/dev/null; do
-    for storage in files reftable; do
+    for storage in "${repositories[@]}"; do
         if [[ -f "$storage/maintenance" ]]; then
             git -C "$storage" commit --allow-empty -qm "maintenance-$step"
             if (( (step / 2 + step % 2) % 2 == 0 )); then

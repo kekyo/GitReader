@@ -26,17 +26,32 @@ internal static class TestUtilities
 #endif
     }
     
+    // Use fixed packs so the exact chains are available even when
+    // the installed Git cannot create a reftable repository.
+    internal static string GetDeltaRepositoryPath(ObjectFormat format, string storage) =>
+        RepositoryTestsSetUp.GetBasePath((format, storage) switch
+        {
+            (ObjectFormat.Sha1, "files") => "delta-depth",
+            (ObjectFormat.Sha1, "reftable") => "delta-formats/sha1-reftable",
+            (ObjectFormat.Sha256, "files") => "delta-formats/sha256-files",
+            (ObjectFormat.Sha256, "reftable") => "delta-formats/sha256-reftable",
+            _ => throw new ArgumentException("Unknown delta repository.")
+        });
+
+    internal static Task InitializeAsync(string path, ObjectFormat format) =>
+        RunGitCommandAsync(path, "-c init.defaultRefFormat=files -c init.defaultRefStorageFormat=files " +
+            $"init --object-format={(format == ObjectFormat.Sha256 ? "sha256" : "sha1")} --initial-branch=main");
+
     public static Task RunGitCommandAsync(string workingDirectory, string arguments) =>
-        RunGitCommandWithOutputAsync(workingDirectory, arguments);
+        arguments == "init" ? InitializeAsync(workingDirectory, ObjectFormat.Sha1) :
+            RunGitCommandWithOutputAsync(workingDirectory, arguments);
 
     public static async Task<string> RunGitCommandWithOutputAsync(string workingDirectory, string arguments)
     {
         var startInfo = new ProcessStartInfo
         {
             FileName = "git",
-            Arguments = arguments == "init" ?
-                "-c init.defaultRefFormat=files -c init.defaultRefStorageFormat=files init --object-format=sha1 --initial-branch=main" :
-                arguments,
+            Arguments = arguments,
             WorkingDirectory = workingDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

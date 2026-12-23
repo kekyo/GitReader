@@ -4,20 +4,22 @@
 set -euo pipefail
 export LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 here=$(cd "$(dirname "$0")" && pwd)
-mkdir -p "${1:?Usage: scale.sh REPORT baseline|million|variants}"
+mkdir -p "${1:?Usage: scale.sh REPORT baseline|million|variants [sha1|sha256]}"
 out=$(cd "$1" && pwd)
 reader=(dotnet "$here/../gitrefstest/bin/Release/net10.0/gitrefstest.dll")
 bench=(dotnet "$here/bin/Release/net10.0/Benchmark.dll" --tags)
 group=$2
+hash=${3:-sha1}
+[[ $hash == sha1 || $hash == sha256 ]] || exit 2
 summary="$out/$group.csv"
 echo "input,refs,distinct_outer,distinct_final,annotated,log_entries,tables,packs,mode,peak_kib" > "$summary"
-{ git --version; dotnet --version; date -u; } > "$out/$group.environment"
+{ echo "object-format=$hash"; git --version; dotnet --version; date -u; } > "$out/$group.environment"
 trap 'echo "Failed at line $LINENO in $PWD" >&2' ERR
 
 init() {
     mkdir "$out/$1"
     cd "$out/$1"
-    git init -q --template= --ref-format="${2:-reftable}" --object-format=sha1 -b main
+    git init -q --template= --ref-format="${2:-reftable}" --object-format="$hash" -b main
     git config user.name Test
     git config user.email test@example.org
     git config core.logAllRefUpdates false
@@ -37,6 +39,7 @@ measure() {
 check() {
     local kind=$1
     cd "$out/$name"
+    test "$(git rev-parse --show-object-format)" = "$hash"
     git for-each-ref --format='%(refname) %(objectname) %(objecttype) %(*objecttype) %(*objectname) %(contents:size)' refs/tags |
         awk '$3=="tag" {print $1,$2,$4,$5,$6;next} {print $1,$2,$3,$2,0}' > "$out/$name.tags"
     direct=$(cut -d' ' -f2 "$out/$name.tags" | sort -u | wc -l)

@@ -26,7 +26,7 @@ public abstract class Repository : IDisposable
     internal IConcurrentScope concurrentScope;
     internal IFileSystem fileSystem;
     internal FileStreamCache fileStreamCache;
-    internal ObjectAccessor objectAccessor;
+    internal ObjectAccessor objectAccessor = null!;
     internal ReadOnlyDictionary<string, string> remoteUrls = null!;
     internal IReferenceStore references = null!;
     internal string WorktreeGitPath => TryingPathList[0];
@@ -44,7 +44,15 @@ public abstract class Repository : IDisposable
         this.concurrentScope = concurrentScope;
         this.fileSystem = fileSystem;
         this.fileStreamCache = new(this.fileSystem);
-        this.objectAccessor = new(this.pool, this.concurrentScope, this.fileSystem, this.fileStreamCache, gitPath);
+    }
+
+    /// <summary>Gets the object ID format selected by this repository's configuration.</summary>
+    public ObjectFormat ObjectFormat { get; private set; }
+
+    internal void InitializeObjects(ObjectFormat format)
+    {
+        ObjectFormat = format;
+        this.objectAccessor = new(this.pool, this.concurrentScope, this.fileSystem, this.fileStreamCache, GitPath, format);
     }
 
     /// <summary>

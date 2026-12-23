@@ -96,6 +96,9 @@ internal static class ReadStress
 
     internal static async Task RunAsync(string root, int seconds)
     {
+        var repositories = Directory.GetDirectories(root).OrderBy(path => path, StringComparer.Ordinal).ToArray();
+        if (repositories.Length == 0)
+            throw new InvalidDataException("No repositories in the stress-test directory.");
         var degrees = new[] { 1, 2, 4, 8, 16, 0 };
         using var process = Process.GetCurrentProcess();
         var timer = Stopwatch.StartNew();
@@ -107,25 +110,22 @@ internal static class ReadStress
             var maintain = timer.ElapsedMilliseconds >= nextMaintenance;
             if (maintain)
                 nextMaintenance += 30000;
-            var a = new TagFileSystem();
-            var b = new TagFileSystem();
+            var readers = repositories.Select(_ => new TagFileSystem()).ToArray();
             LooseConcurrentScope Scope() => degree == 0 ? LooseConcurrentScope.Default : new LooseConcurrentScope(degree);
-            var tasks = new[] {
-                RunRepositoryAsync(Path.Combine(root, "files"), a, Scope(), maintain, round),
-                RunRepositoryAsync(Path.Combine(root, "reftable"), b, Scope(), maintain, round)
-            };
+            var tasks = repositories.Select((path, i) =>
+                RunRepositoryAsync(path, readers[i], Scope(), maintain, round)).ToArray();
             var all = Task.WhenAll(tasks);
             using var watch = new CancellationTokenSource();
             if (await Task.WhenAny(all, Task.Delay(20000, watch.Token)) != all)
-                Console.Error.WriteLine($"Waiting round {round}: {tasks[0].Status} {tasks[1].Status}");
+                Console.Error.WriteLine($"Waiting round {round}: {string.Join(" ", tasks.Select(task => task.Status))}");
             watch.Cancel();
             var completed = (await all).Sum();
             var heap = GC.GetTotalMemory(true);
             process.Refresh();
             Console.WriteLine($"{round},{timer.ElapsedMilliseconds},{degree},{(maintain ? 1 : 0)},{completed},{tasks.Length}," +
-                $"{a.IndexLists + b.IndexLists},{a.PackOpens + b.PackOpens},{a.Live + b.Live}," +
+                $"{readers.Sum(fs => fs.IndexLists)},{readers.Sum(fs => fs.PackOpens)},{readers.Sum(fs => fs.Live)}," +
                 $"{heap},{process.HandleCount},{process.PeakWorkingSet64}");
-            if (a.Live != 0 || b.Live != 0)
+            if (readers.Any(fs => fs.Live != 0))
                 throw new InvalidDataException("Live object streams after disposal.");
             if (round + 1 >= degrees.Length && timer.Elapsed.TotalSeconds >= seconds)
                 break;

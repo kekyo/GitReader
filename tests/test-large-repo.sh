@@ -32,7 +32,7 @@ if [[ ! -e "$out/ready" ]]; then
     git for-each-ref --format='%(refname) %(objectname) %(symref)' refs/heads refs/remotes refs/tags > "$out/tips"
     # Only the new copies are migrated. Keep the pack layout identical.
     mkdir "$out/files"
-    git init -q --template= "--$format=files" -b main "$out/files"
+    git init -q --template= --object-format="$(git rev-parse --show-object-format)" "--$format=files" -b main "$out/files"
     cp -a --reflink=auto "$(git rev-parse --absolute-git-dir)/objects/." "$out/files/.git/objects/"
     cd "$out/files"
     awk 'NF==2 { print "create", $1, $2 }' "$out/tips" | git update-ref --stdin

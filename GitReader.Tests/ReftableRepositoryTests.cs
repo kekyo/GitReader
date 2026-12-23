@@ -39,7 +39,7 @@ public sealed class ReftableRepositoryTests
         var logs = await repository.GetRelatedReflogsAsync(head);
         Assert.That(logs.Length, Is.EqualTo(8));
         Assert.That(logs[0].Message, Is.EqualTo("commit (initial): initial"));
-        Assert.That(logs[0].Old, Is.EqualTo(default(Hash)));
+        Assert.That(logs[0].Old, Is.EqualTo(Hash.Zero(ObjectFormat.Sha1)));
         Assert.That(logs[0].Committer.MailAddress, Is.EqualTo("reader@example.com"));
         Assert.That(logs[0].Committer.Date.Offset, Is.EqualTo(TimeSpan.FromHours(9)));
         Assert.That(logs[7].Current, Is.EqualTo(head.Target));

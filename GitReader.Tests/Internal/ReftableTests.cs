@@ -23,7 +23,7 @@ public sealed class ReftableTests
         Path.Combine(RepositoryTestsSetUp.GetBasePath("reftable"), ".git");
 
     private static Task<ReftableStack> ReadAsync(string path, CancellationToken ct = default) =>
-        ReftableStack.ReadAsync(path, new StandardFileSystem(4096), new BufferPool(), ct);
+        ReftableStack.ReadAsync(path, new StandardFileSystem(4096), new BufferPool(), ObjectFormat.Sha1, ct);
 
     [Test]
     public async Task MergeGitTables()
@@ -66,7 +66,52 @@ public sealed class ReftableTests
         Assert.That(stack.References["HEAD"].Target, Is.EqualTo("refs/heads/custom"));
         var error = Assert.ThrowsAsync<InvalidDataException>(async () =>
             await ReadAsync(Path.Combine(path, "sha256")));
-        Assert.That(error!.Message, Does.Contain("SHA-1"));
+        Assert.That(error!.Message, Does.Contain(nameof(ObjectFormat.Sha1)));
+    }
+
+    /// <summary>Check every header type against the format of its enclosing repository.</summary>
+    [TestCase(ObjectFormat.Sha1, 1, "sha1", true)]
+    [TestCase(ObjectFormat.Sha1, 2, "sha1", true)]
+    [TestCase(ObjectFormat.Sha1, 2, "s256", false)]
+    [TestCase(ObjectFormat.Sha256, 1, "sha1", false)]
+    [TestCase(ObjectFormat.Sha256, 2, "sha1", false)]
+    [TestCase(ObjectFormat.Sha256, 2, "s256", true)]
+    [TestCase(ObjectFormat.Sha256, 2, "none", false)]
+    public async Task CheckTableFormat(ObjectFormat format, int version, string id, bool valid)
+    {
+        var table = new ReftableFile(format) { Version = version, Identifier = id };
+        table.AddBlock('r', ReftableFile.Symbolic("HEAD", "refs/heads/main"));
+        var path = ReftableFile.CreateRepository(table);
+        if (valid)
+        {
+            using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+            Assert.That(repository.ObjectFormat, Is.EqualTo(format));
+            Assert.That(await repository.GetCurrentHeadReferenceAsync(), Is.Null);
+        }
+        else
+        {
+            Assert.ThrowsAsync<InvalidDataException>(async () =>
+            {
+                using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+            });
+        }
+    }
+
+    /// <summary>Validate the older table even when the latest one overrides its reference.</summary>
+    [TestCase(ObjectFormat.Sha1, ObjectFormat.Sha256)]
+    [TestCase(ObjectFormat.Sha256, ObjectFormat.Sha1)]
+    public void MixedStack(ObjectFormat format, ObjectFormat other)
+    {
+        var initial = new ReftableFile(format);
+        var old = new ReftableFile(other);
+        var current = new ReftableFile(format);
+        old.AddBlock('r', old.Reference("refs/heads/main", 1));
+        current.AddBlock('r', current.Reference("refs/heads/main", 2));
+        var path = ReftableFile.CreateRepository(initial, old, current);
+        Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            using var repository = await Repository.Factory.OpenPrimitiveAsync(path);
+        });
     }
 
     [TestCase(0)]   // Magic
@@ -105,7 +150,7 @@ public sealed class ReftableTests
     {
         using var stream = new MemoryStream(new byte[17]);
         Assert.ThrowsAsync<InvalidDataException>(async () =>
-            await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(), default));
+            await ReftableReader.ReadAsync(stream, new BufferPool(), new ReftableStack(ObjectFormat.Sha1), default));
     }
 
     [Test]

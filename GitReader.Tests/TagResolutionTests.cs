@@ -21,7 +21,9 @@ using System.Threading.Tasks;
 namespace GitReader;
 
 /// <summary>Checks tag identity and resolution independently of the reference backend.</summary>
-public sealed class TagResolutionTests
+[TestFixture(ObjectFormat.Sha1)]
+[TestFixture(ObjectFormat.Sha256)]
+public sealed class TagResolutionTests(ObjectFormat format)
 {
     private string path = null!;
     private Task Git(string args) => TestUtilities.RunGitCommandAsync(path,
@@ -32,7 +34,7 @@ public sealed class TagResolutionTests
     public async Task Create()
     {
         path = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"))).FullName;
-        await TestUtilities.RunGitCommandAsync(path, "init");
+        await TestUtilities.InitializeAsync(path, format);
         await Git("commit --allow-empty -m initial");
     }
 
@@ -80,6 +82,21 @@ public sealed class TagResolutionTests
         Assert.That(set.Contains(c), Is.True);
         Assert.That(map[b], Is.EqualTo("v1"));
         Assert.That(set.Contains(first.Tags["alias"]), Is.False);
+    }
+
+    /// <summary>Symbolic tags keep their own names. Skip aliases with no target.</summary>
+    [Test]
+    public async Task SymbolicTagNames()
+    {
+        await Git("tag direct");
+        await Git("symbolic-ref refs/tags/alias refs/tags/direct");
+        await Git("symbolic-ref refs/tags/broken refs/tags/absent");
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        var references = await primitive.GetTagReferencesAsync();
+        Assert.That(references.Select(r => r.Name), Is.EquivalentTo(new[] { "direct", "alias" }));
+        Assert.That(references[0].ObjectOrCommitHash, Is.EqualTo(references[1].ObjectOrCommitHash));
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        Assert.That(structured.Tags.Keys, Is.EquivalentTo(new[] { "direct", "alias" }));
     }
 
     /// <summary>A ref still exists when its object is missing, but its type cannot be guessed.</summary>
@@ -133,7 +150,7 @@ public sealed class TagResolutionTests
     public async Task MissingAnnotation()
     {
         using var repository = await Repository.Factory.OpenStructureAsync(path);
-        var missing = Hash.Parse("1234567890123456789012345678901234567890");
+        var missing = Hash.Parse(new string('1', format == ObjectFormat.Sha1 ? 40 : 64));
         var tag = new Tag(new WeakReference(repository), missing, ObjectTypes.Commit,
             repository.Head!.Head, "gone");
         var error = Assert.ThrowsAsync<InvalidDataException>(async () => await tag.GetAnnotationAsync());

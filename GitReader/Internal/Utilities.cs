@@ -724,20 +724,21 @@ internal static class Utilities
 
 #if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP2_1_OR_GREATER
     public static async ValueTask<Hash> CalculateGitBlobHashAsync(
-        Stream stream, long size, BufferPool bufferPool, CancellationToken ct)
+        Stream stream, long size, BufferPool bufferPool, ObjectFormat format, CancellationToken ct)
 #else
     public static async Task<Hash> CalculateGitBlobHashAsync(
-        Stream stream, long size, BufferPool bufferPool, CancellationToken ct)
+        Stream stream, long size, BufferPool bufferPool, ObjectFormat format, CancellationToken ct)
 #endif
     {
         // Git calculates hash as: "blob <size>\0<content>"
         var header = UTF8.GetBytes($"blob {size}\0");
 
-#if NETFRAMEWORK || NETSTANDARD2_0_OR_GREATER || NETCOREAPP
-        using var sha1 = System.Security.Cryptography.SHA1.Create();
+        using System.Security.Cryptography.HashAlgorithm algorithm = format == ObjectFormat.Sha256 ?
+            System.Security.Cryptography.SHA256.Create() : System.Security.Cryptography.SHA1.Create();
 
-        // Initialize SHA1 with header
-        sha1.TransformBlock(header, 0, header.Length, null, 0);
+#if NETFRAMEWORK || NETSTANDARD2_0_OR_GREATER || NETCOREAPP
+        // Initialize the repository's hash algorithm with the header
+        algorithm.TransformBlock(header, 0, header.Length, null, 0);
 
         // Process stream content in chunks
         using var buffer = bufferPool.Take(65536);
@@ -753,31 +754,30 @@ internal static class Utilities
             {
                 // This is the final block (or we've read all expected data)
                 var finalSize = read - (int)(totalRead - size);
-                sha1.TransformFinalBlock(buffer, 0, finalSize);
+                algorithm.TransformFinalBlock(buffer, 0, finalSize);
                 finalBlockProcessed = true;
                 break;
             }
             else
             {
                 // Intermediate block
-                sha1.TransformBlock(buffer, 0, read, null, 0);
+                algorithm.TransformBlock(buffer, 0, read, null, 0);
             }
         }
         
         // If no final block was processed, finalize with empty block
         if (!finalBlockProcessed)
         {
-            sha1.TransformFinalBlock(Empty<byte>(), 0, 0);
+            algorithm.TransformFinalBlock(Empty<byte>(), 0, 0);
         }
         
-        return new Hash(sha1.Hash!);
+        return new Hash(algorithm.Hash!);
 #else
         // Some tfms don't support TransformBlock, use a memory stream approach
-        using var sha1 = System.Security.Cryptography.SHA1.Create();
         using var combinedStream = new MemoryStream();
         combinedStream.Write(header, 0, header.Length);
         await CopyToAsync(stream, combinedStream, 65536, bufferPool, ct);
-        var hash = sha1.ComputeHash(combinedStream.ToArray());
+        var hash = algorithm.ComputeHash(combinedStream.ToArray());
         return new Hash(hash);
 #endif
     }

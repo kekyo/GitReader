@@ -164,8 +164,8 @@ internal sealed class ReftableBlock
         return Encoding.UTF8.GetString(buffer, Take((int)size), (int)size);
     }
 
-    private Hash ReadHash() =>
-        new(buffer, Take(Hash.Size));
+    private Hash ReadHash(ObjectFormat format) =>
+        new(buffer, Take(format.ByteLength()), format);
 
     public void ReadIndex(Section section, CancellationToken ct)
     {
@@ -245,8 +245,8 @@ internal sealed class ReftableBlock
                 continue;
             }
 
-            var old = ReadHash();
-            var current = ReadHash();
+            var old = ReadHash(stack.Format);
+            var current = ReadHash(stack.Format);
             var author = ReadString();
             var email = ReadString();
             var seconds = ReadVarint();
@@ -254,7 +254,7 @@ internal sealed class ReftableBlock
             int minutes = unchecked((short)((buffer[offset] << 8) | buffer[offset + 1]));
             var message = ReadString().TrimEnd('\n', '\r');
             // Git preserves empty reflogs with an existence marker.
-            if (old.Equals(default(Hash)) && current.Equals(default(Hash)))
+            if (old.IsZero && current.IsZero)
             {
                 stack.AddLog(name, update, null);
                 continue;
@@ -296,8 +296,8 @@ internal sealed class ReftableBlock
             ReferenceValue? value = type switch
             {
                 0 => null,
-                1 => new ReferenceValue(ReadHash()),
-                2 => new ReferenceValue(ReadHash(), ReadHash()),
+                1 => new ReferenceValue(ReadHash(stack.Format)),
+                2 => new ReferenceValue(ReadHash(stack.Format), ReadHash(stack.Format)),
                 3 => new ReferenceValue(ReadString()),
                 _ => throw new InvalidDataException("Unknown reftable reference type."),
             };

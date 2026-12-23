@@ -106,11 +106,16 @@ public readonly struct PrimitiveReflogEntry :
             return false;
         }
 
-        var hashLength = Hash.Size * 2;
+        var hashLength = line.IndexOf(' ');
+        if (hashLength != 40 && hashLength != 64)
+        {
+            reflogEntry = default;
+            return false;
+        }
         var signature = (hashLength + 1) * 2;
         var tab = line.IndexOf('\t');
         var end = tab < 0 ? line.Length : tab;
-        if (end <= signature || line[hashLength] != ' ' || line[signature - 1] != ' ')
+        if (end <= signature || line[signature - 1] != ' ')
         {
             reflogEntry = default;
             return false;

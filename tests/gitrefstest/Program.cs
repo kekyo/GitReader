@@ -25,9 +25,9 @@ internal static class Program
     public static int Main(string[] args)
     {
         if (args.Length != 1 && (args.Length != 2 ||
-            args[1] is not ("--details" or "--bulk" or "--annotations" or "--submodule" or "--snapshot" or "--checkpoint")))
+            args[1] is not ("--details" or "--bulk" or "--annotations" or "--submodule" or "--snapshot" or "--checkpoint" or "--status")))
         {
-            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--annotations|--submodule|--snapshot|--checkpoint]");
+            Console.Error.WriteLine("Usage: gitrefstest <working-directory> [--details|--bulk|--annotations|--submodule|--snapshot|--checkpoint|--status]");
             return 1;
         }
 
@@ -43,6 +43,7 @@ internal static class Program
                 "--annotations" => ReadBulkAsync(args[0], true),
                 "--submodule" => ReadSubmoduleAsync(args[0]),
                 "--snapshot" => ReadAsync(args[0], snapshotOnly: true),
+                "--status" => ReadStatusAsync(args[0]),
                 "--checkpoint" => ReadAsync(args[0], branchLogs: true),
                 _ => ReadAsync(args[0]),
             };
@@ -115,6 +116,53 @@ internal static class Program
             (await module.Tags["inside"].GetAnnotationAsync()).Message != tag.Message)
             throw new InvalidDataException("Submodule snapshots differ.");
         Console.WriteLine($"{current.Name} {current.Target} {tag.Hash} {tag.Message?.TrimEnd()}");
+    }
+
+    // The status fixtures use one added, one modified and one untracked path,
+    // or a clean checkout. Print the same fields as the Git commands in verify.sh.
+    private static async Task ReadStatusAsync(string path)
+    {
+        using var primitive = await Repository.Factory.OpenPrimitiveAsync(path);
+        using var structured = await Repository.Factory.OpenStructureAsync(path);
+        var commit = await structured.Head!.GetHeadCommitAsync();
+        var raw = (await primitive.GetCommitAsync(commit.Hash))!.Value;
+        var parents = await commit.GetParentCommitsAsync();
+        if (!raw.Parents.SequenceEqual(parents.Select(c => c.Hash)))
+            throw new InvalidDataException("Commit parents differ between the two APIs.");
+        Console.WriteLine(commit.Hash + string.Concat(parents.Select(c => " " + c.Hash).ToArray()));
+
+        var status = await primitive.GetWorkingDirectoryStatusAsync();
+        var untracked = await primitive.GetUntrackedFilesAsync(status);
+        var view = await structured.GetWorkingDirectoryStatusAsync();
+        void Compare(PrimitiveWorkingDirectoryFile[] files, WorkingDirectoryFile[] entries)
+        {
+            if (files.Length != entries.Length)
+                throw new InvalidDataException("File counts differ between the two APIs.");
+            for (var i = 0; i < files.Length; i++)
+            {
+                var a = files[i];
+                var b = entries[i];
+                if (a.Path != b.Path || a.Status != b.Status || !Nullable.Equals(a.IndexHash, b.IndexHash) ||
+                    !Nullable.Equals(a.WorkingTreeHash, b.WorkingTreeHash))
+                    throw new InvalidDataException($"Status differs for {a.Path}.");
+            }
+        }
+        Compare(status.StagedFiles.ToArray(), view.StagedFiles.ToArray());
+        Compare(status.UnstagedFiles.ToArray(), view.UnstagedFiles.ToArray());
+        Compare(untracked.ToArray(), view.UntrackedFiles.ToArray());
+        foreach (var file in view.StagedFiles)
+            Console.WriteLine($"{file.Status.ToString()[0]}  {file.Path}");
+        foreach (var file in view.UnstagedFiles)
+            Console.WriteLine($" {file.Status.ToString()[0]} {file.Path}");
+        foreach (var file in view.UntrackedFiles)
+            Console.WriteLine($"?? {file.Path}");
+        if (view.StagedFiles.Count != 0)
+        {
+            Console.WriteLine(view.StagedFiles.Single().WorkingTreeHash);
+            var modified = view.UnstagedFiles.Single();
+            Console.WriteLine(modified.IndexHash);
+            Console.WriteLine(modified.WorkingTreeHash);
+        }
     }
 
     private static async Task ReadDetailsAsync(string path)

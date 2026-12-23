@@ -25,7 +25,11 @@ var raw = await primitive.GetCommitAsync(commit: hash, ct: ct)
     ?? throw new InvalidDataException("Missing commit.");
 var (id, tree, _, _, _, text) = raw;
 var root = await commit.GetTreeRootAsync();
-if (!hash.Equals(id) || !tree.Equals(root.Hash) || message != text ||
+if (hash.Format != repository.ObjectFormat || primitive.ObjectFormat != repository.ObjectFormat ||
+    hash.ByteLength != (hash.Format == GitReader.ObjectFormat.Sha256 ? 32 : 20) ||
+    !GitReader.Hash.TryParse(hash.ToString(), repository.ObjectFormat, out var parsed) ||
+    !parsed.Equals(new GitReader.Hash(id.HashCode, 0, repository.ObjectFormat)) ||
+    !hash.Equals(id) || !tree.Equals(root.Hash) || message != text ||
     !repository.Branches.TryGetValue(head.Name, out var branch) || !branch.Head.Equals(id) ||
     !commit.Branches.Contains(branch) || !commit.Branches.Clone()[0].Equals(branch))
 {

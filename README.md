@@ -640,25 +640,29 @@ if (await repository.GetCommitAsync(
 
 ## Samples (Others)
 
-### SHA1 hash operations
+### Working with SHA-1 and SHA-256 object IDs
+
+`Hash` stores a commit, tree, blob, or tag ID together with its format.
+`Hash.Parse` and `Hash.TryParse` recognize SHA-1 IDs by their 40 hexadecimal digits and SHA-256 IDs by their 64 digits.
+For `Hash(byte[])` and the implicit conversion from `byte[]`, pass exactly 20 bytes for SHA-1 or 32 bytes for SHA-256.
+
+When looking up a commit ID supplied by a user, pass `repository.ObjectFormat` to check the length against the repository's format.
 
 ```csharp
-Hash hashFromString = "1205dc34ce48bda28fc543daaf9525a9bb6e6d10";
-Hash hashFromArray = new byte[] { 0x12, 0x05, 0xdc, ... };
-
-var hashFromStringConstructor =
-    new Hash("1205dc34ce48bda28fc543daaf9525a9bb6e6d10");
-var hashFromArrayConstructor =
-    new Hash(new byte[] { 0x12, 0x05, 0xdc, ... });
-
-if (Hash.TryParse("1205dc34ce48bda28fc543daaf9525a9bb6e6d10", out Hash hash))
+using var repository = await Repository.Factory.OpenStructureAsync(path);
+if (Hash.TryParse(input, repository.ObjectFormat, out var id))
 {
-    // ...
+    var commit = await repository.GetCommitAsync(id);
+    if (commit != null)
+    {
+        Hash targetHash = commit.Hash;
+        Console.WriteLine($"{targetHash.Format} ({targetHash.ByteLength}) {targetHash}");
+    }
 }
-
-Commit commit = ...;
-Hash targetHash = commit;
 ```
+
+`GetCommitAsync` throws `ArgumentException` if you pass an ID in a different format.
+It returns `null` if the format matches and the commit is missing.
 
 ### Signature operations
 
@@ -767,35 +771,29 @@ This is done by the `StandardFileSystem.ToPosixPath()` method.
 
 ## Note
 
-### TODO
-
-- Status of the following features planned for Git 3:
-  - [x] Support for the ‘reftable’ format
-  - [ ] Support for SHA-256 commit IDs
-
-> Support for SHA-256 commit IDs is planned for GitReader 2.0. At that time, assembly-level compatibility is expected to be lost.
-> When upgrading to version 2.0, you will need to build the application from source code.
-> Since the reftable implementation is still relatively new, bug fixes will continue to be made until version 2.0 is released;
-> however, please note that after version 2.0 is released, fixes will be made only for version 2.0.
-
 ### Supported repository formats
 
-GitReader 1.19.0 adds support for SHA-1 repositories that store references such as branches and tags in `reftable`.
-GitReader detects the storage format from the repository configuration when you open it.
-You can use the existing APIs with both `files` and `reftable`.
+This development version of GitReader detects the object ID format and reference storage format from the Git configuration when you open a repository.
+The same APIs read loose and packed objects in all four combinations.
 
 | Object ID | `files` (individual files and `packed-refs`) | `reftable` (binary tables) |
 |---|---|---|
 | SHA-1 | Supported | Supported |
-| SHA-256 | `NotSupportedException` | `NotSupportedException` |
+| SHA-256 | Supported | Supported |
 
-SHA-256 support is planned for 2.0.
 If the repository uses an unsupported format or storage location, opening it throws `NotSupportedException` with the setting name and value.
 Conflicting format settings or detected corruption in reftable data cause an `InvalidDataException`.
+GitReader does not support translating between SHA-1 and SHA-256 IDs through `extensions.compatObjectFormat`.
 
-Pass exactly 20 bytes to `Hash(byte[])` or the implicit conversion from `byte[]` to `Hash`.
-Starting with 1.19.0, arrays longer than 20 bytes also cause an `ArgumentException`.
-To read a 20-byte SHA-1 hash from a larger buffer, specify the starting position with `new Hash(buffer, offset)`.
+### Migrating existing uses of `Hash`
+
+The layout of `Hash` has changed. Rebuild applications and libraries that reference GitReader.
+
+- Replace `Hash.Size` with `hash.ByteLength` to get the size of an ID.
+- To read an ID from a larger buffer, specify the offset and format with `new Hash(buffer, offset, repository.ObjectFormat)`.
+- `default(Hash)` has no assigned format. Use `Hash.Zero(repository.ObjectFormat)` for an all-zero ID in the selected format. To detect reference creation in a reflog, check `Old.IsZero` on the `PrimitiveReflogEntry`.
+
+> Bug fixes for reftable will continue until the release of 2.0. After that, only version 2.0 will receive these fixes.
 
 [Git 2.50.1](https://github.com/git/git/blob/v2.50.1/refs/reftable-backend.c#L313)
 stores time zone offsets in the reference update history (reflog) as signed hours and minutes (HHMM).

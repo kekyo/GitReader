@@ -33,10 +33,10 @@ internal sealed class ReftableStore : IReferenceStore
     public static async Task<ReftableStore> OpenAsync(Repository repository, CancellationToken ct)
     {
         var common = await ReftableStack.ReadAsync(
-            repository.GitPath, repository.fileSystem, repository.pool, ct);
+            repository.GitPath, repository.fileSystem, repository.pool, repository.ObjectFormat, ct);
         var current = repository.WorktreeGitPath == repository.GitPath ? common :
             await ReftableStack.ReadAsync(
-                repository.WorktreeGitPath, repository.fileSystem, repository.pool, ct);
+                repository.WorktreeGitPath, repository.fileSystem, repository.pool, repository.ObjectFormat, ct);
         return new(repository, common, current);
     }
 
@@ -65,7 +65,7 @@ internal sealed class ReftableStore : IReferenceStore
                 return cached;
             }
         }
-        var stack = await ReftableStack.ReadAsync(gitPath, repository.fileSystem, repository.pool, ct);
+        var stack = await ReftableStack.ReadAsync(gitPath, repository.fileSystem, repository.pool, repository.ObjectFormat, ct);
         lock (worktrees)
         {
             if (worktrees.TryGetValue(gitPath, out var cached))

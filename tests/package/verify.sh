@@ -63,17 +63,19 @@ PROJECT
 done
 
 export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
-repo="$scratch/repo"
-git init -q --template= --object-format=sha1 -b main "$repo"
-echo "Package test" > "$repo/README"
-git -C "$repo" add README
-git -C "$repo" -c user.name=Reader -c user.email=test@example.org commit -qm "Initial commit"
-head=$(git -C "$repo" rev-parse HEAD)
-dotnet "$scratch/package/out/package.dll" "$repo" > "$scratch/id"
-diff -u <(echo "$head") "$scratch/id"
-dotnet "$scratch/gitrefstest/out/gitrefstest.dll" "$repo" > "$scratch/refs"
-grep -Fx "HEAD main $head" "$scratch/refs"
-dotnet "$scratch/gitlog/out/gitlog.dll" "$repo" > "$scratch/log"
-grep -Fx "commit $head (HEAD -> main)" "$scratch/log"
-dotnet "$scratch/gitexport/out/gitexport.dll" "$repo" "$head" "$scratch/export"
-cmp "$repo/README" "$scratch/export/README"
+for hash in sha1 sha256; do
+    repo="$scratch/repo-$hash"
+    git init -q --template= --object-format="$hash" -b main "$repo"
+    echo "Package test" > "$repo/README"
+    git -C "$repo" add README
+    git -C "$repo" -c user.name=Reader -c user.email=test@example.org commit -qm "Initial commit"
+    head=$(git -C "$repo" rev-parse HEAD)
+    dotnet "$scratch/package/out/package.dll" "$repo" > "$scratch/id"
+    diff -u <(echo "$head") "$scratch/id"
+    dotnet "$scratch/gitrefstest/out/gitrefstest.dll" "$repo" > "$scratch/refs"
+    grep -Fx "HEAD main $head" "$scratch/refs"
+    dotnet "$scratch/gitlog/out/gitlog.dll" "$repo" > "$scratch/log"
+    grep -Fx "commit $head (HEAD -> main)" "$scratch/log"
+    dotnet "$scratch/gitexport/out/gitexport.dll" "$repo" "$head" "$scratch/export-$hash"
+    cmp "$repo/README" "$scratch/export-$hash/README"
+done

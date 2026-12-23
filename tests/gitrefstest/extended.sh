@@ -4,8 +4,8 @@ seed=${GITREADER_SEED:-1729}
 report=${GITREADER_REPORT:-$(mktemp -d)}
 mkdir -p "$report"
 report=$(cd "$report" && pwd)
-printf 'seed=%s\ngit=%s\n' "$seed" "$(git version)" > "$report/run"
-echo "Extended test log: $report"
+printf 'format=%s\nseed=%s\ngit=%s\n' "$hash" "$seed" "$(git version)" > "$report/run"
+echo "Extended test log ($hash): $report"
 trap 'rc=$?; if ((rc)); then cp -f "$scratch"/{expected,actual} "$report/" 2>/dev/null || true; echo "Failure after $(tail -1 "$report/run")" >&2; fi; rm -rf "$scratch"' EXIT
 reader=(dotnet "$driver/net10.0/gitrefstest.dll")
 step=0
@@ -34,7 +34,7 @@ fi
 # and reflogs on opposite sides of midnight in two negative time zones.
 repo="$scratch/migration"
 storage=files
-git init -q --template= -b main "--$format=$storage" "$repo"
+git init -q --template= --object-format="$hash" -b main "--$format=$storage" "$repo"
 cd "$repo"
 echo base >file
 git add file
@@ -75,10 +75,10 @@ for storage in files reftable; do
     child=files
     if [[ $storage == files ]]; then child=reftable; fi
     repo="$scratch/parent-$storage"
-    git init -q --template= -b main "--$format=$storage" "$repo"
+    git init -q --template= --object-format="$hash" -b main "--$format=$storage" "$repo"
     cd "$repo"
     mkdir -p .git/modules
-    git init -q --template= -b topic "--$format=$child" --separate-git-dir="$repo/.git/modules/child" child
+    git init -q --template= --object-format="$hash" -b topic "--$format=$child" --separate-git-dir="$repo/.git/modules/child" child
     git -C child commit -qm child --allow-empty
     git -C child tag -a -m nested inside
     git -C child pack-refs --all
@@ -104,7 +104,7 @@ done
 # against Git immediately after every atomic change, including tombstones.
 repo="$scratch/random"
 storage=reftable
-git init -q --template= -b main "--$format=$storage" "$repo"
+git init -q --template= --object-format="$hash" -b main "--$format=$storage" "$repo"
 cd "$repo"
 git config reftable.blockSize 512
 git commit -qm first --allow-empty
@@ -141,7 +141,7 @@ compare_tags
 for count in 1000 10000 100000; do
     repo="$scratch/scale-$count"
     echo "$storage tags=$count" | tee -a "$report/run"
-    git init -q --template= -b main "--$format=$storage" "$repo"
+    git init -q --template= --object-format="$hash" -b main "--$format=$storage" "$repo"
     cd "$repo"
     git config reftable.blockSize 512
     git commit --allow-empty -qm main

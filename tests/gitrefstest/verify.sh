@@ -8,6 +8,7 @@ set -euo pipefail
 
 # Compare the Release builds with the Git that created the repositories.
 driver="$(cd "$(dirname "$0")" && pwd)/bin/Release"
+scripts=$(cd "$(dirname "$0")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 export LC_ALL=C.UTF-8 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
@@ -68,8 +69,23 @@ check_reader() {
 
 checkpoint() {
     step=$((step + 1))
-    echo "$storage $step: $1"
+    echo "$hash $storage $step: $1"
     check_reader "$repo" "" net10.0
+}
+
+# These fixtures change at most one path per state, with separate paths for
+# the index and working tree. Check IDs independently of the status letters.
+check_status() {
+    {
+        git rev-list -1 --parents HEAD
+        git status --porcelain
+        if [[ -f added ]]; then
+            git ls-files --stage added file | awk '{print $2}'
+            git hash-object file
+        fi
+    } > "$scratch/expected"
+    dotnet "$driver/net10.0/gitrefstest.dll" "$PWD" --status > "$scratch/actual"
+    diff -u "$scratch/expected" "$scratch/actual"
 }
 
 check_details() {
@@ -186,15 +202,23 @@ EOF
 
 if [[ ${1:-} == --extended ]]; then
     # The scale and migration checks are opt-in, outside the normal CI run.
-    source "$(dirname "$0")/extended.sh"
+    for hash in sha1 sha256; do
+        (
+            scratch="$scratch/$hash"
+            mkdir "$scratch"
+            if [[ -n "${GITREADER_REPORT:-}" ]]; then
+                GITREADER_REPORT="$GITREADER_REPORT/$hash"
+            fi
+            source "$scripts/gitrefstest/extended.sh"
+        )
+    done
     exit 0
 fi
 
 # Gitlinks and links need no checkout. CRLF attributes must not affect raw blob comparison.
-(
-    repo="$scratch/export"
-    scripts=$(cd "$(dirname "$0")/.." && pwd)
-    git init -q --template= -b main "--$format=reftable" "$repo"
+for hash in sha1 sha256; do (
+    repo="$scratch/export-$hash"
+    git init -q --template= --object-format="$hash" -b main "--$format=reftable" "$repo"
     cd "$repo"
     git commit --allow-empty -qm base
     echo '*.bat text eol=crlf' > .gitattributes
@@ -214,9 +238,11 @@ fi
     git cat-file blob "$link" | cmp - "$scratch/blobs/$link"
     git cat-file blob "$batch" | cmp - "$scratch/blobs/$batch"
 )
+done
 
 for hash in sha1 sha256; do
     for storage in files reftable; do
+        ( source "$scripts/gitrefstest/objects.sh" )
         step=0
         repo="$scratch/$hash-$storage"
         git init -q --template= --initial-branch=master --object-format="$hash" "--$format=$storage" "$repo"
@@ -232,6 +258,7 @@ for hash in sha1 sha256; do
         git commit -qam topic
         git switch -q master
         git merge -q --no-ff -m merge topic
+        check_status
         git tag -a release -m release
         git update-ref refs/remotes/origin/master HEAD
         git worktree add -q "$repo-linked" topic
@@ -239,21 +266,17 @@ for hash in sha1 sha256; do
             echo "$i" >>file
             git stash push -qm "change-$i"
         done
-        if [[ "$hash" == sha1 ]]; then checkpoint before-drop; fi
+        checkpoint before-drop
         git stash drop -q 'stash@{1}'
-        if [[ "$hash" == sha1 ]]; then checkpoint drop-middle; fi
+        checkpoint drop-middle
         git pack-refs --all
-        if [[ "$hash" == sha256 ]]; then
-            check_reader "$repo" "NotSupportedException: Unsupported extensions.objectformat: sha256"
-        else
-            check_reader "$repo"
-            check_reader "$repo-linked"
-            exercise_updates
-            exercise_worktrees
-            if [[ "$storage" == reftable ]]; then
-                truncate -s 12 ".git/reftable/$(head -n 1 .git/reftable/tables.list)"
-                check_reader "$repo" "InvalidDataException"
-            fi
+        check_reader "$repo"
+        check_reader "$repo-linked"
+        exercise_updates
+        exercise_worktrees
+        if [[ "$storage" == reftable ]]; then
+            truncate -s 12 ".git/reftable/$(head -n 1 .git/reftable/tables.list)"
+            check_reader "$repo" "InvalidDataException"
         fi
     done
 done
