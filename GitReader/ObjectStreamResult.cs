@@ -54,4 +54,17 @@ public readonly struct ObjectStreamResult : IDisposable
     /// <returns>A string representation of the object stream result.</returns>
     public override string ToString() =>
         $"ObjectStream: Type={this.Type}";
+
+    /// <summary>
+    /// Deconstructs an ObjectStreamResult into its component parts.
+    /// </summary>
+    /// <param name="stream">The stream component of the result.</param>
+    /// <param name="type">The object type component of the result.</param>
+    public void Deconstruct(
+        out Stream stream,
+        out ObjectTypes type)
+    {
+        stream = this.Stream;
+        type = this.Type;
+    }
 }

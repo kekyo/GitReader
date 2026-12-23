@@ -27,7 +27,7 @@ public sealed class ReadOnlyDictionary<TKey, TValue> :
 #endif
     where TKey : notnull
 {
-    internal readonly Dictionary<TKey, TValue> parent;
+    private readonly Dictionary<TKey, TValue> parent;
 
     /// <summary>
     /// Initializes a new instance of the ReadOnlyDictionary class that wraps the specified dictionary.
@@ -62,10 +62,20 @@ public sealed class ReadOnlyDictionary<TKey, TValue> :
     public int Count =>
         this.parent.Count;
 
-    internal bool ContainsKey(TKey key) =>
+    /// <summary>
+    /// Determines whether the ReadOnlyDictionary contains the specified key.
+    /// </summary>
+    /// <param name="key">The key to locate.</param>
+    /// <returns>true if the dictionary contains the key; otherwise, false.</returns>
+    public bool ContainsKey(TKey key) =>
         this.parent.ContainsKey(key);
 
-    internal bool ContainsValue(TValue value) =>
+    /// <summary>
+    /// Determines whether the ReadOnlyDictionary contains the specified value.
+    /// </summary>
+    /// <param name="value">The value to locate.</param>
+    /// <returns>true if the dictionary contains the value; otherwise, false.</returns>
+    public bool ContainsValue(TValue value) =>
         this.parent.ContainsValue(value);
 
     /// <summary>
@@ -75,7 +85,13 @@ public sealed class ReadOnlyDictionary<TKey, TValue> :
     public IEnumerator<KeyValuePair<TKey, TValue>> GetEnumerator() =>
         this.parent.GetEnumerator();
 
-    internal bool TryGetValue(TKey key, out TValue value) =>
+    /// <summary>
+    /// Gets the value associated with the specified key.
+    /// </summary>
+    /// <param name="key">The key of the value to get.</param>
+    /// <param name="value">When this method returns, contains the value associated with the specified key, if the key is found; otherwise, the default value for the type.</param>
+    /// <returns>true if the dictionary contains an element with the specified key; otherwise, false.</returns>
+    public bool TryGetValue(TKey key, out TValue value) =>
         this.parent.TryGetValue(key, out value!);
 
     TValue IDictionary<TKey, TValue>.this[TKey key]
@@ -104,18 +120,7 @@ public sealed class ReadOnlyDictionary<TKey, TValue> :
     bool ICollection<KeyValuePair<TKey, TValue>>.Contains(KeyValuePair<TKey, TValue> item) =>
         ((ICollection<KeyValuePair<TKey, TValue>>)this.parent).Contains(item);
 
-    bool IDictionary<TKey, TValue>.ContainsKey(TKey key) =>
-        this.parent.ContainsKey(key);
-
-    bool IDictionary<TKey, TValue>.TryGetValue(TKey key, out TValue value) =>
-        this.parent.TryGetValue(key, out value!);
-
 #if !NET35 && !NET40
-    bool IReadOnlyDictionary<TKey, TValue>.ContainsKey(TKey key) =>
-        this.parent.ContainsKey(key);
-
-    bool IReadOnlyDictionary<TKey, TValue>.TryGetValue(TKey key, out TValue value) =>
-        this.parent.TryGetValue(key, out value!);
 #endif
 
     IEnumerator IEnumerable.GetEnumerator() =>
@@ -124,7 +129,11 @@ public sealed class ReadOnlyDictionary<TKey, TValue> :
     void ICollection<KeyValuePair<TKey, TValue>>.CopyTo(KeyValuePair<TKey, TValue>[] array, int arrayIndex) =>
         ((ICollection<KeyValuePair<TKey, TValue>>)this.parent).CopyTo(array, arrayIndex);
 
-    internal Dictionary<TKey, TValue> Clone() =>
+    /// <summary>
+    /// Creates a shallow copy of the ReadOnlyDictionary as a regular Dictionary.
+    /// </summary>
+    /// <returns>A new Dictionary containing copies of all key-value pairs.</returns>
+    public Dictionary<TKey, TValue> Clone() =>
         new(this.parent);
 
     /// <summary>

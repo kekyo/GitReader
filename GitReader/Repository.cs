@@ -11,9 +11,7 @@ using GitReader.Collections;
 using GitReader.Internal;
 using GitReader.IO;
 using System;
-using System.Collections.Generic;
 using System.ComponentModel;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -99,14 +97,20 @@ public abstract class Repository : IDisposable
     /// Gets the default repository factory instance.
     /// </summary>
     public static readonly RepositoryFactory Factory = new();
-}
 
-/// <summary>
-/// Provides factory methods for creating repository instances.
-/// </summary>
-public sealed class RepositoryFactory
-{
-    internal RepositoryFactory()
-    {
-    }
+    /// <summary>
+    /// Opens a raw object stream for the specified object ID.
+    /// </summary>
+    /// <param name="objectId">The hash of the object to open.</param>
+    /// <param name="ct">The cancellation token.</param>
+    /// <returns>A task that returns an ObjectStreamResult containing the stream and object type.</returns>
+    [EditorBrowsable(EditorBrowsableState.Advanced)]
+    public Task<ObjectStreamResult> OpenRawObjectStreamAsync(
+        Hash objectId,
+        CancellationToken ct = default) =>
+#if NET45_OR_GREATER || NETSTANDARD || NETCOREAPP
+        RepositoryAccessor.OpenRawObjectStreamAsync(this, objectId, ct).AsTask();
+#else
+        RepositoryAccessor.OpenRawObjectStreamAsync(this, objectId, ct);
+#endif
 }

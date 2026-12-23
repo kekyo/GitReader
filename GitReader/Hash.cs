@@ -243,4 +243,20 @@ public unsafe struct Hash : IEquatable<Hash>
     public static Hash Parse(string hashString) =>
         TryParse(hashString, out var hash) ?
             hash : throw new ArgumentException("Invalid hash string.");
+
+    /// <summary>
+    /// Deconstructs a Hash into its byte array representation.
+    /// </summary>
+    /// <param name="hashCode">The byte array representation of the hash.</param>
+    public readonly void Deconstruct(
+        out byte[] hashCode) =>
+        hashCode = this.HashCode;
+
+    /// <summary>
+    /// Deconstructs a Hash into its string representation.
+    /// </summary>
+    /// <param name="hashString">The string representation of the hash.</param>
+    public readonly void Deconstruct(
+        out string hashString) =>
+        hashString = this.ToString();
 }

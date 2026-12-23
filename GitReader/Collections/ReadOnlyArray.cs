@@ -26,7 +26,7 @@ public sealed class ReadOnlyArray<TValue> :
     , IReadOnlyList<TValue>
 #endif
 {
-    internal readonly TValue[] parent;
+    private readonly TValue[] parent;
 
     /// <summary>
     /// Initializes a new instance of the ReadOnlyArray class that wraps the specified array.
@@ -49,17 +49,21 @@ public sealed class ReadOnlyArray<TValue> :
     public int Count =>
         this.parent.Length;
 
-    internal bool Contains(TValue item) =>
+    /// <summary>
+    /// Determines whether the ReadOnlyArray contains a specific value.
+    /// </summary>
+    /// <param name="item">The value to locate.</param>
+    /// <returns>true if the array contains the item; otherwise, false.</returns>
+    public bool Contains(TValue item) =>
         Array.IndexOf(this.parent, item) >= 0;
 
-    bool ICollection<TValue>.Contains(TValue item) =>
-        Array.IndexOf(this.parent, item) >= 0;
-
-    internal int IndexOf(TValue item) =>
+    /// <summary>
+    /// Searches for the specified object and returns the zero-based index of the first occurrence.
+    /// </summary>
+    /// <param name="item">The value to locate.</param>
+    /// <returns>The zero-based index of the first occurrence of item, or -1 if not found.</returns>
+    public int IndexOf(TValue item) =>
         Array.IndexOf(this.parent, item);
-
-    int IList<TValue>.IndexOf(TValue item) =>
-        this.IndexOf(item);
 
     /// <summary>
     /// Returns an enumerator that iterates through the array.
@@ -83,7 +87,11 @@ public sealed class ReadOnlyArray<TValue> :
     void ICollection<TValue>.CopyTo(TValue[] array, int arrayIndex) =>
         ((ICollection<TValue>)this.parent).CopyTo(array, arrayIndex);
 
-    internal TValue[] Clone()
+    /// <summary>
+    /// Creates a shallow copy of the ReadOnlyArray as a regular array.
+    /// </summary>
+    /// <returns>A new array containing copies of all elements.</returns>
+    public TValue[] Clone()
     {
         var cloned = new TValue[this.parent.Length];
         Array.Copy(this.parent, cloned, this.parent.Length);

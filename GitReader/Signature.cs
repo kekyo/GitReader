@@ -206,4 +206,25 @@ public readonly struct Signature : IEquatable<Signature>
     public static Signature Parse(string signatureString) =>
         TryParse(signatureString, out var sig) ?
             sig : throw new ArgumentException(nameof(signatureString));
+
+    /// <summary>
+    /// Converts a Signature to Git's author string format.
+    /// </summary>
+    /// <returns>A string representation of the signature in Git author format.</returns>
+    public string ToGitAuthorString() =>
+        Utilities.ToGitAuthorString(this);
+
+    /// <summary>
+    /// Deconstructs a Signature into its component parts.
+    /// </summary>
+    /// <param name="name">The name component of the signature.</param>
+    /// <param name="mailAddress">The email address component of the signature.</param>
+    /// <param name="date">The date component of the signature.</param>
+    public void Deconstruct(
+        out string name, out string? mailAddress, out DateTimeOffset date)
+    {
+        name = this.Name;
+        mailAddress = this.MailAddress;
+        date = this.Date;
+    }
 }
