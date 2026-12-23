@@ -26,7 +26,7 @@ using System.IO;
 namespace GitReader;
 
 // Compares the `Commit` class. There are two functions:
-// * Checks if instances match, using only SHA1 hash; used in HashSet.
+// * Compares commit IDs for HashSet membership.
 // * Allows sorting by Committer date in descending order; used in SortedDictionary.
 internal sealed class CommitComparer :
     IComparer<Commit>,

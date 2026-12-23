@@ -628,25 +628,29 @@ if (await repository.GetCommitAsync(
 
 ## サンプルコード (その他)
 
-### SHA1ハッシュの操作
+### SHA-1 と SHA-256 のオブジェクト ID を扱う
+
+`Hash` はコミット、ツリー、blob、タグの ID とハッシュ方式を保持します。
+`Hash.Parse` と `Hash.TryParse` は、16進数の文字列が40桁なら SHA-1、64桁なら SHA-256 と判定します。
+`Hash(byte[])` と `byte[]` からの暗黙変換に渡せる配列の長さは、SHA-1 では20バイト、SHA-256 では32バイトです。
+
+外部から受け取ったコミット ID を検索するときは、`repository.ObjectFormat` を指定すると、桁数がリポジトリの方式に合うかも確認できます。
 
 ```csharp
-Hash hashFromString = "1205dc34ce48bda28fc543daaf9525a9bb6e6d10";
-Hash hashFromArray = new byte[] { 0x12, 0x05, 0xdc, ... };
-
-var hashFromStringConstructor =
-    new Hash("1205dc34ce48bda28fc543daaf9525a9bb6e6d10");
-var hashFromArrayConstructor =
-    new Hash(new byte[] { 0x12, 0x05, 0xdc, ... });
-
-if (Hash.TryParse("1205dc34ce48bda28fc543daaf9525a9bb6e6d10", out Hash hash))
+using var repository = await Repository.Factory.OpenStructureAsync(path);
+if (Hash.TryParse(input, repository.ObjectFormat, out var id))
 {
-    // ...
+    var commit = await repository.GetCommitAsync(id);
+    if (commit != null)
+    {
+        Hash targetHash = commit.Hash;
+        Console.WriteLine($"{targetHash.Format} ({targetHash.ByteLength}) {targetHash}");
+    }
 }
-
-Commit commit = ...;
-Hash targetHash = commit;
 ```
+
+`GetCommitAsync` に異なる方式の ID を渡すと `ArgumentException` が発生します。
+方式が一致していてもコミットが見つからない場合は `null` が返ります。
 
 ### Signature構造体の操作
 
@@ -753,33 +757,29 @@ GitReaderがワーキングディレクトリを探索するときは、Windows�
 
 ## その他
 
-### TODO
-
-- Git 3で対応予定の以下の機能の状況:
-  - [x] 'reftable' 形式への対応
-  - [ ] SHA-256コミットIDへの対応
-
-> SHA-256コミットIDへの対応は、GitReader 2.0で対応予定です。その際、アセンブリレベル互換性が失われる予定です。
-> 2.0へのアップグレードの際には、ソースコードからのビルドが必要になる見込みです。
-> reftable実装はまだ日が浅いため、2.0がリリースされるまではバグフィックスが行われますが、
-> 2.0リリース後は2.0に対してのみ修正が行われるため、ご注意ください。
-
 ### 読み取れるリポジトリの形式
 
-GitReader 1.19.0 は SHA-1 のリポジトリで、ブランチやタグなどの参照を `reftable` 形式でも読み取れるようになりました。
-リポジトリを開くときに設定から保存形式を判別するので、`files` と `reftable` のどちらでも従来の API を使えます。
+開発版の GitReader はリポジトリを開くときに Git の設定からオブジェクト ID の方式と参照の保存形式を判別します。
+4種類すべてで、個別に保存したオブジェクトと pack に格納したオブジェクトを同じ API で読み取れます。
 
 | オブジェクト ID | `files`（個別ファイルと `packed-refs`） | `reftable`（バイナリテーブル） |
 |---|---|---|
 | SHA-1 | 読み取り可能 | 読み取り可能 |
-| SHA-256 | `NotSupportedException` | `NotSupportedException` |
+| SHA-256 | 読み取り可能 | 読み取り可能 |
 
-SHA-256 には 2.0 で対応する予定です。未対応の形式や格納先を指定したリポジトリを開くと、`NotSupportedException` のメッセージに設定名と値が表示されます。
+未対応の形式や格納先を指定したリポジトリを開くと、`NotSupportedException` のメッセージに設定名と値が表示されます。
 形式の設定に矛盾がある場合や、reftable の破損を検出した場合は `InvalidDataException` が発生します。
+`extensions.compatObjectFormat` による SHA-1 と SHA-256 の相互変換には対応していません。
 
-`Hash(byte[])` と `byte[]` から `Hash` への暗黙変換には、長さが 20 バイトの配列を渡してください。
-1.19.0 からは 20 バイトを超える場合も `ArgumentException` が発生します。
-大きなバッファから SHA-1 の 20 バイトを取り出すには、`new Hash(buffer, offset)` で開始位置を指定してください。
+### 従来の `Hash` からの移行
+
+`Hash` の構造が変わったため、GitReader を利用するアプリケーションやライブラリを再ビルドしてください。
+
+- ID の長さを調べるには、従来の `Hash.Size` を `hash.ByteLength` に置き換えてください。
+- 大きなバッファから ID を取り出すには、`new Hash(buffer, offset, repository.ObjectFormat)` で開始位置と方式を指定してください。
+- `default(Hash)` は方式が未設定の値です。`Hash.Zero(repository.ObjectFormat)` は指定した方式のゼロ ID を返します。参照の更新履歴（reflog）で新規作成を調べるには `PrimitiveReflogEntry` の `Old.IsZero` を使います。
+
+> reftable 実装の不具合は 2.0 のリリースまで引き続き修正します。リリース後は 2.0 のみが修正の対象です。
 
 [Git 2.50.1](https://github.com/git/git/blob/v2.50.1/refs/reftable-backend.c#L313) は参照の更新履歴（reflog）に時差を符号付きの時分（HHMM）で記録します。
 [reftable の仕様](https://git-scm.com/docs/reftable)で定める分単位の値と区別できない場合、GitReader は分として読み取るため、元の時差と異なることがあります。
