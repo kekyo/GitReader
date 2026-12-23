@@ -7,22 +7,25 @@ Lightweight Git local repository traversal library.
 # Status
 
 [![Project Status: Active – The project has reached a stable, usable state and is being actively developed.](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
-
 [![NuGet GitReader](https://img.shields.io/nuget/v/GitReader.svg?style=flat)](https://www.nuget.org/packages/GitReader)
 
 ----
 
-[![Japanese language](Images/Japanese.256.png)](https://github.com/kekyo/GitReader/blob/main/README_ja.md)
+[(Japanese language is here/日本語はこちら)](./README_ja.md)
+
+> Please note that this English version of the document was machine-translated and then partially edited, so it may contain inaccuracies.
+> We welcome pull requests to correct any errors in the text.
 
 ## What is this?
 
 Have you ever wanted to access information about your local Git repository in .NET?
-You can explore branches and tags, find commit dates and contributors, and read the files and directories in a commit.
+Explore and tag branches, get commit dates and contributor information, and read commit directory structures and files.
 
-GitReader is a lightweight library for reading local Git repositories on a wide range of .NET platforms.
-It uses only managed code and requires no native libraries.
+GitReader is written only managed code Git local repository traversal library for a wide range of .NET environments.
+It is lightweight, has a concise, easy-to-use interface, does not depend any other libraries, and does not contain native libraries,
+making it suitable for any environment.
 
-This example reads the latest commit on the current branch.
+Example:
 
 ```csharp
 using GitReader;
@@ -49,14 +52,14 @@ if (repository.Head is { } head)
 }
 ```
 
-### Features
+It has the following features:
 
 * It provides information on Git branches, tags, and commits.
 * Branch tree traversal.
 * Read only interface makes immutability.
 * Both high-level and primitive interfaces ready.
 * Fully asynchronous operation without any sync-over-async implementation.
-* 100% managed code. NuGet automatically restores compatibility libraries on platforms that need them.
+* Only contains 100% managed code. Independent of any external libraries other than the BCL and its compliant libraries.
 * Reliable zlib decompression using the .NET standard deflate implementation.
 * Also supports repositories using the Git 3 'reftable' format.
 
@@ -65,30 +68,32 @@ It primarily fits the purpose of easily extracting commit information from a Git
 
 ### Target .NET platforms
 
-* .NET 5 and later
-* .NET Core 2.0 through 3.1
-* .NET Standard 1.6, 2.0 and 2.1
-* .NET Framework 3.5, 4.0, 4.5, 4.6.1, 4.6.2, 4.8 and 4.8.1
+* .NET 5.0 or upper
+* .NET Core 3.1 to 2.0
+* .NET Standard 2.1 to 1.6
+* .NET Framework 4.8.1 to 3.5
 
-The automated tests run on .NET 8, 9, 10 and 11, and on .NET Framework 4.8 using Mono.
+Note: All target framework variations are tested only newest it.
 
 ----
 
 ## How to use
 
 Install [GitReader](https://www.nuget.org/packages/GitReader) from NuGet.
-The package provides both APIs in `GitReader.dll`, so you can use them in the same project.
 
-* For the high-level API, open the repository with `Repository.Factory.OpenStructureAsync`.
-  You can follow branches and tags to commits and read file contents.
-* For the primitive API, open the repository with `Repository.Factory.OpenPrimitiveAsync`.
-  You can read individual commits and trees by their Git object IDs.
+GitReader has high-level interfaces and primitive interfaces.
+
+* The high-level interface is an interface that abstracts the Git repository.
+  Easy to handle without knowing the internal structure of Git.
+  It is possible to retrieve branch, tag, and commit information, and to read files (Blobs) at a glance.
+* The primitive interface is an interface that exposes the internal structure of the Git repository as it is,
+  It is simple to handle if you know the internal structure of Git,
+  and it offers high performance in asynchronous processing.
 
 ### Sample Code
 
-The [samples directory](/samples) contains runnable programs.
-In the snippets below, `repository` refers to the repository opened in the first example for each API.
-Add `using GitReader.Collections;` for examples that use `ReadOnlyArray<T>`.
+Comprehensive sample code can be found in the [samples directory](./samples).
+The following things are minimal code fragments.
 
 ----
 
@@ -261,7 +266,8 @@ if (await repository.GetCommitAsync(
 
 ### Get commit tree information
 
-You can read the directory and file tree recorded in a commit without checking it out.
+Tree information is the tree structure of directories and files that are placed when a commit is checked out.
+The code shown here does not actually 'check out', but reads these structures as information.
 
 ```csharp
 if (await repository.GetCommitAsync(
@@ -334,9 +340,13 @@ if (await repository.GetCommitAsync(
 
 ### Traverse a branch through primary commits
 
-A merge commit has multiple parents.
-`GetPrimaryParentCommitAsync()` returns the first parent, or `null` if the commit has no parents.
-Use `GetParentCommitsAsync()` to retrieve all parents.
+A commit in Git can have multiple parent commits.
+This occurs with merge commits, where there are links to all parent commits.
+The first parent commit is called the "primary commit"
+and is always present except for the first commit in the repository.
+
+Use `GetPrimaryParentCommitAsync()` to retrieve the primary commit,
+and use `GetParentCommitsAsync()` to get links to all parent commits.
 
 As a general thing about Git,
 it is important to note that the parent-child relationship of commits (caused by branching and merging),
@@ -345,7 +355,7 @@ always expressed as one direction, from "child" to "parent".
 This is also true for the high-level interface; there is no interface for referencing a child from its parent.
 Therefore, if you wish to perform such a search, you must construct the link in the reverse direction on your own.
 
-This example follows the first parent of each commit starting at the tip of the branch.
+The following example recursively searches for a parent commit from a child commit.
 
 ```csharp
 Branch branch = repository.Branches["develop"];
@@ -432,7 +442,8 @@ Thus, rules defined in ".gitignore" can be ignored with a negation condition exp
 
 ## Samples (Primitive interfaces)
 
-With the primitive API, first read the HEAD reference, then pass it to `GetCommitAsync` to read the commit.
+The high-level interface is implemented internally using these primitive interfaces.
+We do not have a complete list of all examples, so we recommend referring to the GitReader code if you need information.
 
 ### Read current head commit
 
@@ -491,7 +502,7 @@ PrimitiveReference[] branches = await repository.GetBranchHeadReferencesAsync();
 foreach (PrimitiveReference branch in branches)
 {
     Console.WriteLine($"Name: {branch.Name}");
-    Console.WriteLine($"Commit: {branch.Target}");
+    Console.WriteLine($"Commit: {branch.Commit}");
 }
 ```
 
@@ -503,7 +514,7 @@ PrimitiveReference[] branches = await repository.GetRemoteBranchHeadReferencesAs
 foreach (PrimitiveReference branch in branches)
 {
     Console.WriteLine($"Name: {branch.Name}");
-    Console.WriteLine($"Commit: {branch.Target}");
+    Console.WriteLine($"Commit: {branch.Commit}");
 }
 ```
 
@@ -532,8 +543,10 @@ if (await repository.GetCommitAsync(
 {
     PrimitiveTree tree = await repository.GetTreeAsync(commit.TreeRoot);
 
-    foreach (PrimitiveTreeEntry child in tree.Children)
+    foreach (Hash childHash in tree.Children)
     {
+        PrimitiveTreeEntry child = await repository.GetTreeAsync(childHash);
+
         Console.WriteLine($"Hash: {child.Hash}");
         Console.WriteLine($"Name: {child.Name}");
         Console.WriteLine($"Modes: {child.Modes}");
@@ -549,9 +562,10 @@ if (await repository.GetCommitAsync(
 {
     PrimitiveTree tree = await repository.GetTreeAsync(commit.TreeRoot);
 
-    foreach (PrimitiveTreeEntry child in tree.Children)
+    foreach (Hash childHash in tree.Children)
     {
-        if (child.SpecialModes == PrimitiveSpecialModes.Blob)
+        PrimitiveTreeEntry child = await repository.GetTreeAsync(childHash);
+        if (child.Modes.HasFlag(PrimitiveModeFlags.File))
         {
             using Stream stream = await repository.OpenBlobAsync(child.Hash);
 
@@ -569,8 +583,10 @@ if (await repository.GetCommitAsync(
 {
     PrimitiveTree tree = await repository.GetTreeAsync(commit.TreeRoot);
 
-    foreach (PrimitiveTreeEntry child in tree.Children)
+    foreach (Hash childHash in tree.Children)
     {
+        PrimitiveTreeEntry child = await repository.GetTreeAsync(childHash);
+
         // If this tree entry is a submodule.
         if (child.SpecialModes == PrimitiveSpecialModes.SubModule)
         {
@@ -579,7 +595,7 @@ if (await repository.GetCommitAsync(
             using var subModuleRepository = await repository.OpenSubModuleAsync(
                 new[] { child });
 
-            if (await subModuleRepository.GetCommitAsync(
+            if (await repository.GetCommitAsync(
                 child.Hash) is PrimitiveCommit subModuleCommit)
             {
                 // ...
@@ -602,8 +618,8 @@ if (await repository.GetCommitAsync(
         Console.WriteLine($"Committer: {commit.Committer}");
         Console.WriteLine($"Message: {commit.Message}");
 
-        // Stop at a commit with no parents.
-        if (commit.Parents.Count == 0)
+        // Bottom of branch.
+        if (commit.Parents.Length == 0)
         {
             break;
         }
@@ -615,7 +631,7 @@ if (await repository.GetCommitAsync(
             throw new Exception();
         }
 
-        commit = parent;
+        current = parent;
     }
 }
 ```
@@ -628,22 +644,20 @@ if (await repository.GetCommitAsync(
 
 ```csharp
 Hash hashFromString = "1205dc34ce48bda28fc543daaf9525a9bb6e6d10";
-hashFromString.Deconstruct(out byte[] bytes);
-Hash hashFromArray = bytes;
+Hash hashFromArray = new byte[] { 0x12, 0x05, 0xdc, ... };
 
 var hashFromStringConstructor =
     new Hash("1205dc34ce48bda28fc543daaf9525a9bb6e6d10");
-var hashFromArrayConstructor = new Hash(bytes);
+var hashFromArrayConstructor =
+    new Hash(new byte[] { 0x12, 0x05, 0xdc, ... });
 
 if (Hash.TryParse("1205dc34ce48bda28fc543daaf9525a9bb6e6d10", out Hash hash))
 {
     // ...
 }
 
-if (await repository.GetCommitAsync(hashFromString) is Commit commit)
-{
-    Hash targetHash = commit.Hash;
-}
+Commit commit = ...;
+Hash targetHash = commit;
 ```
 
 ### Signature operations
@@ -713,16 +727,16 @@ Console.WriteLine($"Filter result: {filterResult}"); // Exclude
 GlobFilter excludeAllFilter = Glob.GetExcludeAllFilter();
 ```
 
-To create a filter from `.gitignore`, pass a stream, a text reader or a sequence of lines.
+The following method can be used to read ".gitignore" and generate a glob filter:
 
 ```csharp 
 // Create filter from .gitignore file 
 using var stream = File.OpenRead(".gitignore"); 
-GlobFilter filter1 = await Glob.CreateExcludeFilterFromGitignoreAsync(stream);
+GlobFilter filter1 = await Glob.CreateExcludeFilterFromGitignoreAsync(stream, ct);
 
 // Create .gitignore filter from TextReader 
 using var reader = File.OpenText(".gitignore"); 
-GlobFilter filter2 = await Glob.CreateExcludeFilterFromGitignoreAsync(reader);
+GlobFilter filter2 = await Glob.CreateExcludeFilterFromGitignoreAsync(reader, ct);
 
 // Create .gitignore filter from an array of strings 
 var gitignoreLines = new[] { "*.log", "bin/", "obj/", "# comment", "" }; 
@@ -757,9 +771,9 @@ This is done by the `StandardFileSystem.ToPosixPath()` method.
 
 - Status of the following features planned for Git 3:
   - [x] Support for the ‘reftable’ format
-  - [ ] Support for SHA256 commit IDs
+  - [ ] Support for SHA-256 commit IDs
 
-> Support for SHA256 commit IDs is planned for GitReader 2.0. At that time, assembly-level compatibility is expected to be lost.
+> Support for SHA-256 commit IDs is planned for GitReader 2.0. At that time, assembly-level compatibility is expected to be lost.
 > When upgrading to version 2.0, you will need to build the application from source code.
 > Since the reftable implementation is still relatively new, bug fixes will continue to be made until version 2.0 is released;
 > however, please note that after version 2.0 is released, fixes will be made only for version 2.0.
@@ -767,7 +781,8 @@ This is done by the `StandardFileSystem.ToPosixPath()` method.
 ### Supported repository formats
 
 GitReader 1.19.0 adds support for SHA-1 repositories that store references such as branches and tags in `reftable`.
-GitReader detects the storage format from the repository configuration when you open it. Both the high-level and primitive APIs support `files` and `reftable`.
+GitReader detects the storage format from the repository configuration when you open it.
+You can use the existing APIs with both `files` and `reftable`.
 
 | Object ID | `files` (individual files and `packed-refs`) | `reftable` (binary tables) |
 |---|---|---|

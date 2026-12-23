@@ -7,22 +7,22 @@
 # Status
 
 [![Project Status: Active – The project has reached a stable, usable state and is being actively developed.](https://www.repostatus.org/badges/latest/active.svg)](https://www.repostatus.org/#active)
-
 [![NuGet GitReader](https://img.shields.io/nuget/v/GitReader.svg?style=flat)](https://www.nuget.org/packages/GitReader)
 
 ----
 
-[English language is here](https://github.com/kekyo/GitReader)
+[(English language is here)](https://github.com/kekyo/GitReader)
 
 ## これは何?
 
 .NETでGitのローカルリポジトリの情報にアクセスしたいと考えたことはありますか？
 ブランチの探索やタグ、コミットの日付や貢献者の情報の取得、そしてコミットのディレクトリ構造やファイルの読み取りなど。
 
-GitReader は幅広い .NET 環境でローカルの Git リポジトリを読み取れる軽量なライブラリです。
-マネージドコードだけで実装しているため、ネイティブライブラリは不要です。
+GitReaderは、幅広い.NET環境に対応し、マネージドコードだけで書かれた、Gitローカルリポジトリ参照ライブラリです。
+軽量で、簡潔で使いやすいインターフェイスを持ち、他のライブラリに依存せず、ネイティブのライブラリも含んでいません。
+どんな環境にも対応できるようにしました。
 
-例えば、現在のブランチの最新コミットを次のように取得できます。
+コードの例:
 
 ```csharp
 using GitReader;
@@ -49,14 +49,14 @@ if (repository.Head is { } head)
 }
 ```
 
-### 主な機能
+以下のような特徴があります:
 
 * Gitのブランチ、タグ、コミットに関する情報を取得できます。
 * ブランチツリーの探索が可能です。
 * 読み取り専用インターフェイスで、イミュータビリティを実現。
 * 高レベルとプリミティブの、両方のインターフェイスが用意されています。
 * 完全な非同期処理と非同期インターフェイス。
-* 100% マネージドコード。一部の .NET 環境で必要な互換ライブラリは NuGet が自動的に復元します。
+* 100%マネージドコードのみ。BCLとその準拠ライブラリ以外の外部ライブラリに依存しない。
 * .NET標準のdeflate実装を使用した、信頼性の高いzlib解凍。
 * Git 3の 'reftable' 形式のリポジトリにも対応。
 
@@ -64,32 +64,32 @@ if (repository.Head is { } head)
 `libgit2sharp` を置き換えるために、フルスクラッチで設計されました。
 主に、Gitリポジトリからコミット情報を簡単に抽出する目的に適しています。
 
-### 対応する .NET 環境
+### 対応する.NETプラットフォーム
 
-* .NET 5 以降
-* .NET Core 2.0 ～ 3.1
-* .NET Standard 1.6、2.0、2.1
-* .NET Framework 3.5、4.0、4.5、4.6.1、4.6.2、4.8、4.8.1
+* .NET 5.0 or upper
+* .NET Core 3.1 to 2.0
+* .NET Standard 2.1 to 1.6
+* .NET Framework 4.8.1 to 3.5
 
-自動テストは .NET 8、9、10、11 と、Mono 上の .NET Framework 4.8 で実行しています。
+注意: 全てのターゲットフレームワークのバリエーションは、最新のもののみテストされています。
 
 ----
 
 ## 使い方
 
-NuGet から [GitReader](https://www.nuget.org/packages/GitReader) をインストールします。
-`GitReader.dll` に含まれる 2 つの API を同じプロジェクトで使えます。
+NuGetの [GitReader](https://www.nuget.org/packages/GitReader) をインストールします。
 
-* 高レベル API では `Repository.Factory.OpenStructureAsync` でリポジトリを開きます。
-  ブランチやタグからコミットをたどり、ファイルの内容を読み取れます。
-* プリミティブ API では `Repository.Factory.OpenPrimitiveAsync` でリポジトリを開きます。
-  Git のオブジェクト ID を指定して、必要なコミットやツリーを個別に読み取れます。
+GitReaderには、高レベルインターフェースとプリミティブインターフェースがあります。
 
+* 高レベルインターフェースは、Gitリポジトリを抽象化したインターフェースです。
+  Gitの内部構造を知らなくても容易に扱えます。ブランチ、タグ、コミット情報の取得や、ファイル(Blob)の読み取りが簡単です。
+* プリミティブインターフェースは、Gitリポジトリの内部構造を、ほぼそのまま公開するインターフェースです。
+  Gitの内部構造を知っていれば扱いやすく、非同期処理で高性能を発揮します。
+  
 ### サンプルコード
 
-[サンプルディレクトリ](/samples) に実行できるプログラムがあります。
-各 API の最初の例でリポジトリを開き、続く例でも同じ `repository` を使います。
-`ReadOnlyArray<T>` を使う例では `using GitReader.Collections;` を追加してください。
+総合的なサンプルコードは、 [サンプルディレクトリ](./samples) に存在します。
+以下では、最小のコード断片を示します。
 
 ----
 
@@ -262,7 +262,8 @@ if (await repository.GetCommitAsync(
 
 ### 指定されたコミットのツリー情報を取得
 
-コミットをチェックアウトせずに、そこに記録されたディレクトリとファイルのツリー構造を読み取れます。
+ツリー情報とは、コミットをチェックアウトしたときに配置される、ディレクトリ群とファイル群のツリー構造の事です。
+ここで示すコードでは、実際にチェックアウトする訳ではなく、これらの構造を情報として読み取ります。
 
 ```csharp
 if (await repository.GetCommitAsync(
@@ -335,16 +336,19 @@ if (await repository.GetCommitAsync(
 
 ### コミットのプライマリ親コミットを再帰的に取得
 
-マージコミットには複数の親コミットがあります。
-`GetPrimaryParentCommitAsync()` は最初の親コミットを返し、親がなければ `null` を返します。
-すべての親コミットを取得するには `GetParentCommitsAsync()` を使います。
+Gitのコミットは、複数の親コミットを持つ事があります。
+これはマージコミットで発生し、全ての親コミットへのリンクが存在します。
+最初の親コミットの事を「プライマリコミット」と呼び、リポジトリの最初のコミット以外には必ず存在します。
+
+プライマリコミットを取得する場合は、 `GetPrimaryParentCommitAsync()` を、
+全ての親コミットへのリンクを取得する場合は、`GetParentCommitsAsync()` を使用します。
 
 注意する点として、コミットの親子関係（ブランチとマージによって発生する）は、
 常に「子」から「親」方向への一方向として表現されます。
 これは高レベルインターフェイスでも同様で、親から子を参照するためのインターフェイスはありません。
 そのため、このような探索を行いたい場合は、自力で逆方向のリンクを構築する必要があります。
 
-次の例ではブランチの先頭から最初の親コミットを順にたどります。
+以下の例では、子コミットから親コミットを再帰的に探索します。
 
 ```csharp
 Branch branch = repository.Branches["develop"];
@@ -431,7 +435,8 @@ foreach (var entry in filteredStatus.UntrackedFiles)
 
 ## サンプルコード (プリミティブインターフェイス)
 
-プリミティブ API では、まず HEAD が指す参照を取得し、その参照を `GetCommitAsync` に渡してコミットを読み取ります。
+ハイレベルインターフェイスは、内部でこれらのプリミティブインターフェイスを使用して実装しています。
+全ての例を網羅していないため、情報が必要であればGitReaderのコードを参照する事をお勧めします。
 
 ### 現在のHEADの情報を取得
 
@@ -627,22 +632,20 @@ if (await repository.GetCommitAsync(
 
 ```csharp
 Hash hashFromString = "1205dc34ce48bda28fc543daaf9525a9bb6e6d10";
-hashFromString.Deconstruct(out byte[] bytes);
-Hash hashFromArray = bytes;
+Hash hashFromArray = new byte[] { 0x12, 0x05, 0xdc, ... };
 
 var hashFromStringConstructor =
     new Hash("1205dc34ce48bda28fc543daaf9525a9bb6e6d10");
-var hashFromArrayConstructor = new Hash(bytes);
+var hashFromArrayConstructor =
+    new Hash(new byte[] { 0x12, 0x05, 0xdc, ... });
 
 if (Hash.TryParse("1205dc34ce48bda28fc543daaf9525a9bb6e6d10", out Hash hash))
 {
     // ...
 }
 
-if (await repository.GetCommitAsync(hashFromString) is Commit commit)
-{
-    Hash targetHash = commit.Hash;
-}
+Commit commit = ...;
+Hash targetHash = commit;
 ```
 
 ### Signature構造体の操作
@@ -712,23 +715,23 @@ Console.WriteLine($"Filter result: {filterResult}"); // Exclude
 GlobFilter excludeAllFilter = Glob.GetExcludeAllFilter();
 ```
 
-`.gitignore` の内容からフィルタを作るには、ストリーム、テキストリーダー、または行ごとの文字列を渡します。
+以下のメソッドを使用して、".gitignore"を読み取ってグロブフィルターを生成することができます:
 
 ```csharp
 // .gitignoreファイルからフィルタを作成
 using var stream = File.OpenRead(".gitignore");
-GlobFilter filter1 = await Glob.CreateExcludeFilterFromGitignoreAsync(stream);
+GlobFilter filter1 = await Glob.CreateExcludeFilterFromGitignoreAsync(stream, ct);
 
 // TextReaderから.gitignoreフィルタを作成
 using var reader = File.OpenText(".gitignore");
-GlobFilter filter2 = await Glob.CreateExcludeFilterFromGitignoreAsync(reader);
+GlobFilter filter2 = await Glob.CreateExcludeFilterFromGitignoreAsync(reader, ct);
 
 // 文字列の配列から.gitignoreフィルタを作成
 var gitignoreLines = new[] { "*.log", "bin/", "obj/", "# コメント", "" };
 GlobFilter filter3 = Glob.CreateExcludeFilterFromGitignore(gitignoreLines);
 ```
 
-`GetCommonIgnoreFilter()` は次のパターンに一致するファイルやディレクトリを除外します。
+`GetCommonIgnoreFilter()`で得られるルールは、以下の通りです:
 
 |種類|パターン|
 |:----|:----|
@@ -754,9 +757,9 @@ GitReaderがワーキングディレクトリを探索するときは、Windows�
 
 - Git 3で対応予定の以下の機能の状況:
   - [x] 'reftable' 形式への対応
-  - [ ] SHA256コミットIDへの対応
+  - [ ] SHA-256コミットIDへの対応
 
-> SHA256コミットIDへの対応は、GitReader 2.0で対応予定です。その際、アセンブリレベル互換性が失われる予定です。
+> SHA-256コミットIDへの対応は、GitReader 2.0で対応予定です。その際、アセンブリレベル互換性が失われる予定です。
 > 2.0へのアップグレードの際には、ソースコードからのビルドが必要になる見込みです。
 > reftable実装はまだ日が浅いため、2.0がリリースされるまではバグフィックスが行われますが、
 > 2.0リリース後は2.0に対してのみ修正が行われるため、ご注意ください。
@@ -764,7 +767,7 @@ GitReaderがワーキングディレクトリを探索するときは、Windows�
 ### 読み取れるリポジトリの形式
 
 GitReader 1.19.0 は SHA-1 のリポジトリで、ブランチやタグなどの参照を `reftable` 形式でも読み取れるようになりました。
-GitReader はリポジトリを開くときに設定から保存形式を判別します。高レベル API とプリミティブ API はどちらも `files` と `reftable` に対応しています。
+リポジトリを開くときに設定から保存形式を判別するので、`files` と `reftable` のどちらでも従来の API を使えます。
 
 | オブジェクト ID | `files`（個別ファイルと `packed-refs`） | `reftable`（バイナリテーブル） |
 |---|---|---|
