@@ -152,4 +152,51 @@ internal sealed class UploadPack
     private Hash ReadId(string value) =>
         Hash.TryParse(value, format, out var id) && !id.IsZero ? id :
             throw new InvalidDataException("Invalid remote object ID.");
+
+    // The caller owns a private staging directory until both files are verified.
+    internal async Task<string> DownloadAsync(string directory, IEnumerable<Hash> wants,
+        IEnumerable<Hash> haves, CancellationToken ct)
+    {
+        if (!capabilities.ContainsKey("fetch"))
+            throw new NotSupportedException("The server does not support fetch.");
+        // Without thin-pack every delta can be resolved inside this pack.
+        var arguments = new List<string> { "ofs-delta" };
+        arguments.AddRange(wants.Distinct().Select(id => "want " + id));
+        arguments.AddRange(haves.Distinct().Select(id => "have " + id));
+        arguments.Add("done");
+        var pack = Path.Combine(directory, "incoming.pack");
+        var index = Path.Combine(directory, "incoming.idx");
+        using (var file = new FileStream(pack, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+        {
+            await RequestAsync(Packets.Command("fetch", formatName, arguments), async packets =>
+            {
+                if (await packets.ReadAsync(ct) <= 0 || packets.Text() != "packfile")
+                    throw new InvalidDataException("Expected a packfile section.");
+                while (await packets.ReadAsync(ct) != Packets.Flush)
+                {
+                    if (packets.Length < 1)
+                        throw new InvalidDataException("Missing pack side-band.");
+                    var size = packets.Length - 1;
+                    switch (packets.Buffer[0])
+                    {
+                        case 1:
+                            await file.WriteAsync(packets.Buffer, 1, size, ct);
+                            break;
+                        case 2:
+                            options.Progress?.Report(System.Text.Encoding.UTF8.GetString(packets.Buffer, 1, size));
+                            break;
+                        case 3:
+                            throw new InvalidDataException(System.Text.Encoding.UTF8.GetString(packets.Buffer, 1, size));
+                        default:
+                            throw new InvalidDataException("Invalid pack side-band.");
+                    }
+                }
+            }, ct);
+        }
+        var digest = await Task.Run(() => PackIndexer.Build(pack, index, format, options, ct), ct);
+        var name = "pack-" + digest;
+        File.Move(pack, Path.Combine(directory, name + ".pack"));
+        File.Move(index, Path.Combine(directory, name + ".idx"));
+        return name;
+    }
 }

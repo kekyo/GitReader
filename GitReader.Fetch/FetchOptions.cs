@@ -36,4 +36,13 @@ public sealed class FetchOptions
 
     /// <summary>Maximum number of response bytes per request, including packet framing.</summary>
     public long MaxResponseBytes { get; set; } = 4L << 30;
+
+    /// <summary>Maximum total inflated and reconstructed bytes in a pack, including delta instructions.</summary>
+    public long MaxExpandedBytes { get; set; } = 16L << 30;
+
+    /// <summary>Maximum number of objects accepted in a pack.</summary>
+    public int MaxObjects { get; set; } = 4_000_000;
+
+    /// <summary>Optional recipient of progress messages from the server.</summary>
+    public IProgress<string>? Progress { get; set; }
 }
