@@ -95,4 +95,75 @@ public sealed class FetchTests
     public void RejectLegacyProtocol() =>
         Assert.ThrowsAsync<NotSupportedException>(() => Repository.Factory.GetRemoteAsync(
             Url, new FetchOptions { Transport = new Transport { Reply = _ => Packet("# service=git-upload-pack") } }));
+
+    [TestCase("../outside")]
+    [TestCase("topic/.git/config")]
+    [TestCase("temp.lock")]
+    [TestCase("nested//bad")]
+    [TestCase("aux.txt")]
+    [TestCase("evil\nref")]
+    [TestCase("bad@{rev")]
+    [TestCase("topic\\name")]
+    public void RejectUnsafeBranch(string name) =>
+        Assert.Throws<InvalidDataException>(() => GitPaths.CheckRef(name));
+
+    [Test]
+    public async Task CloneEmptyRepository()
+    {
+        var root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        try
+        {
+            var options = new CloneOptions { Transfer = new FetchOptions { Transport = new Transport
+            {
+                Reply = r => r.Method == HttpMethod.Get ?
+                    Packet("version 2") + Packet("ls-refs=unborn") + "0000" :
+                    Packet("unborn HEAD symref-target:refs/heads/new") + "0000"
+            }}};
+            using var repository = await Repository.Factory.CloneStructureAsync(Url, root, options);
+            Assert.That(repository.Head, Is.Null);
+            Assert.That(File.ReadAllText(Path.Combine(root, ".git", "HEAD")), Is.EqualTo("ref: refs/heads/new\n"));
+            Assert.That(repository.RemoteUrls["origin"], Is.EqualTo(Url.AbsoluteUri));
+            Assert.ThrowsAsync<IOException>(() => Repository.Factory.ClonePrimitiveAsync(Url, root, options));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, true);
+        }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void InterruptedCloneIsNotPublished(bool cancel)
+    {
+        var parent = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(parent);
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            var id = new string('b', 40);
+            var count = 0;
+            string Reply(HttpRequestMessage request)
+            {
+                if (++count == 1)
+                    return Packet("version 2") + Packet("ls-refs") + Packet("fetch") + "0000";
+                if (count == 2)
+                    return Packet(id + " HEAD symref-target:refs/heads/trunk") + Packet(id + " refs/heads/trunk") + "0000";
+                if (cancel)
+                    cts.Cancel();
+                return Packet("packfile") + Packet("\x03 rejected") + "0000";
+            }
+            var options = new CloneOptions { Transfer = new FetchOptions { Transport = new Transport { Reply = Reply } } };
+            Task Clone() => Repository.Factory.ClonePrimitiveAsync(Url, Path.Combine(parent, "repo"), options, cts.Token);
+            if (cancel)
+                Assert.CatchAsync<OperationCanceledException>(Clone);
+            else
+                Assert.ThrowsAsync<InvalidDataException>(Clone);
+            Assert.That(Directory.GetFileSystemEntries(parent), Is.Empty);
+        }
+        finally
+        {
+            Directory.Delete(parent, true);
+        }
+    }
 }

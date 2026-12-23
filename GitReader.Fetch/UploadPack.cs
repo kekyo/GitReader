@@ -155,12 +155,14 @@ internal sealed class UploadPack
 
     // The caller owns a private staging directory until both files are verified.
     internal async Task<string> DownloadAsync(string directory, IEnumerable<Hash> wants,
-        IEnumerable<Hash> haves, CancellationToken ct)
+        IEnumerable<Hash> haves, CancellationToken ct, bool includeTags = false)
     {
         if (!capabilities.ContainsKey("fetch"))
             throw new NotSupportedException("The server does not support fetch.");
         // Without thin-pack every delta can be resolved inside this pack.
         var arguments = new List<string> { "ofs-delta" };
+        if (includeTags)
+            arguments.Add("include-tag");
         arguments.AddRange(wants.Distinct().Select(id => "want " + id));
         arguments.AddRange(haves.Distinct().Select(id => "have " + id));
         arguments.Add("done");

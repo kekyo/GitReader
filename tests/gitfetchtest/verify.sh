@@ -48,6 +48,13 @@ for hash in sha1 sha256; do
         git -C "$repo" add hello
         git -C "$repo" commit -qm Initial
         git -C "$repo" branch team/topic
+        previous=$(git -C "$repo" rev-parse HEAD)
+        for i in 1 2 3 4; do
+            seq 1 5000 > "$repo/f$i"
+            echo "$i" >> "$repo/f$i"
+        done
+        git -C "$repo" add .
+        git -C "$repo" commit -qm Second
         git -C "$repo" tag -am Version v1
         head=$(git -C "$repo" rev-parse HEAD)
         tag=$(git -C "$repo" rev-parse v1)
@@ -56,8 +63,28 @@ for hash in sha1 sha256; do
             echo "Checking $url"
             client "$url" >refs
             grep -Fxi "HEAD trunk $hash" refs
-            grep -Fx "branch team/topic $head" refs
+            grep -Fx "branch team/topic $previous" refs
             grep -Fx "tag v1 $tag $head" refs
+            dest="$hash-$format-${url%%:*}"
+            client clone "$url" "$dest"
+            test ! -e "$dest/.git/index" && test ! -e "$dest/hello" || exit 1
+            test "$(git -C "$dest" rev-parse --show-object-format)" = "$hash"
+            test ! -e "$dest/.git/reftable"
+            git -C "$dest" fsck --full --strict
+            git -C "$dest" verify-pack -v "$scratch/$dest"/.git/objects/pack/*.idx >verify
+            grep 'chain length' verify
+            client read "$dest" >local
+            grep -Fx "branch trunk $head" local
+            grep -Fx "branch origin/team/topic $previous" local
+            grep -Fx "tag v1" local
+            grep -Fx "commit $previous" local
+            client blob "$dest" "$(git -C "$repo" rev-parse HEAD:f1)" >blob
+            cmp blob "$repo/f1"
+            client clone "$url" "$dest-single" --primitive --single --branch=team/topic
+            test "$(git -C "$dest-single" rev-parse HEAD)" = "$previous"
+            test "$(git -C "$dest-single" for-each-ref --format='%(refname)' refs/remotes)" = refs/remotes/origin/team/topic
+            test -z "$(git -C "$dest-single" tag)"
+            git -C "$dest-single" fsck --full --strict
         done <addresses
     done
 done

@@ -9,7 +9,54 @@
 
 using GitReader;
 using GitReader.Fetch;
+using GitReader.Structures;
 using System;
+using System.IO;
+using System.Linq;
+
+if (args[0] == "clone")
+{
+    var options = new CloneOptions
+    {
+        Branch = args.FirstOrDefault(x => x.StartsWith("--branch="))?.Substring(9),
+        SingleBranch = args.Contains("--single")
+    };
+    var url = new Uri(args[1]);
+    using Repository cloned = args.Contains("--primitive") ?
+        await Repository.Factory.ClonePrimitiveAsync(url, args[2], options) :
+        await Repository.Factory.CloneStructureAsync(url, args[2], options);
+    Console.WriteLine(cloned.ObjectFormat);
+    return;
+}
+
+if (args[0] == "read")
+{
+    using var repository = await Repository.Factory.OpenStructureAsync(args[1]);
+    foreach (var branch in repository.Branches.Values)
+        Console.WriteLine($"branch {branch.Name} {branch.Head}");
+    foreach (var tag in repository.Tags.Values)
+        Console.WriteLine($"tag {tag.Name}");
+    using var primitive = await Repository.Factory.OpenPrimitiveAsync(args[1]);
+    Commit? commit = await repository.Head!.GetHeadCommitAsync();
+    while (commit != null)
+    {
+        Console.WriteLine($"commit {commit.Hash}");
+        var raw = await primitive.GetCommitAsync(commit.Hash) ?? throw new InvalidDataException();
+        var tree = await primitive.GetTreeAsync(raw.TreeRoot);
+        if (!(await commit.GetTreeRootAsync()).Hash.Equals(tree.Hash))
+            throw new InvalidDataException();
+        commit = await commit.GetPrimaryParentCommitAsync();
+    }
+    return;
+}
+
+if (args[0] == "blob")
+{
+    using var repository = await Repository.Factory.OpenPrimitiveAsync(args[1]);
+    using var blob = await repository.OpenBlobAsync(Hash.Parse(args[2]));
+    await blob.CopyToAsync(Console.OpenStandardOutput());
+    return;
+}
 
 var remote = await Repository.Factory.GetRemoteAsync(new Uri(args[0]));
 Console.WriteLine($"HEAD {remote.DefaultBranch} {remote.ObjectFormat}");
