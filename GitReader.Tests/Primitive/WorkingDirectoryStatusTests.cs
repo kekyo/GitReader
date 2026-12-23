@@ -130,6 +130,32 @@ public sealed class WorkingDirectoryStatusTests
         }
     }
 
+    /// <summary>Checks the untracked file and its hashes before the first commit.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task GetUntrackedFileBeforeFirstCommit()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")));
+        try
+        {
+            await TestUtilities.RunGitCommandAsync(directory.FullName, "init");
+            await TestUtilities.WriteAllTextAsync(Path.Combine(directory.FullName, "new.txt"), "Test content");
+
+            using var repository = await Repository.Factory.OpenPrimitiveAsync(directory.FullName);
+            var status = await repository.GetWorkingDirectoryStatusAsync();
+            var (path, state, indexHash, workingTreeHash) = (await repository.GetUntrackedFilesAsync(status)).Single();
+
+            Assert.AreEqual("new.txt", path);
+            Assert.AreEqual(FileStatus.Untracked, state);
+            Assert.IsNull(indexHash);
+            Assert.IsNotNull(workingTreeHash);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
     [Test]
     public async Task GetWorkingDirectoryStatusWithModifications()
     {
