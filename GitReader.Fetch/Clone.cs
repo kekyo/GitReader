@@ -23,6 +23,8 @@ internal static class Clone
         CloneOptions options, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (options.Depth is <= 0)
+            throw new ArgumentOutOfRangeException(nameof(options.Depth), "Depth must be positive.");
         var client = new UploadPack(url, options.Transfer);
         using var stage = new NewDirectory(path);
         var remote = await client.DiscoverAsync(ct);
@@ -57,17 +59,23 @@ internal static class Clone
             GitPaths.Write(git, "refs/remotes/origin/HEAD", "ref: refs/remotes/origin/" + remote.DefaultBranch + "\n");
 
         var wants = branches.Select(b => b.Hash).ToList();
-        if (!options.SingleBranch)
+        var followTags = options.SingleBranch || options.Depth.HasValue;
+        if (!followTags)
             wants.AddRange(remote.Tags.Select(tag => tag.Hash));
         if (wants.Count > 0)
-            await client.DownloadAsync(packs, wants, Array.Empty<Hash>(), ct, options.SingleBranch);
+        {
+            var (_, boundaries) = await client.DownloadAsync(
+                packs, wants, Array.Empty<Hash>(), ct, followTags, options.Depth);
+            if (boundaries.Count > 0)
+                GitPaths.Write(git, "shallow", string.Join("\n", boundaries) + "\n");
+        }
 
         using (var repository = await factory.OpenPrimitiveAsync(stage.Root, ct))
         {
             var tags = new List<RemoteReference>();
             foreach (var tag in remote.Tags)
             {
-                if (!options.SingleBranch || await repository.objectAccessor.GetObjectTypeAsync(tag.Hash, ct) != null)
+                if (!followTags || await repository.objectAccessor.GetObjectTypeAsync(tag.Hash, ct) != null)
                     tags.Add(tag);
             }
             await ObjectGraph.CheckAsync(repository, branches, tags, ct);

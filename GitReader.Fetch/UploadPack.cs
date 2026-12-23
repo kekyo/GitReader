@@ -154,15 +154,23 @@ internal sealed class UploadPack
             throw new InvalidDataException("Invalid remote object ID.");
 
     // The caller owns a private staging directory until both files are verified.
-    internal async Task<string> DownloadAsync(string directory, IEnumerable<Hash> wants,
-        IEnumerable<Hash> haves, CancellationToken ct, bool includeTags = false)
+    internal async Task<(string Name, HashSet<Hash> Boundaries)> DownloadAsync(
+        string directory, IEnumerable<Hash> wants, IEnumerable<Hash> haves, CancellationToken ct,
+        bool includeTags = false, int? depth = null, HashSet<Hash>? shallow = null)
     {
-        if (!capabilities.ContainsKey("fetch"))
+        if (!capabilities.TryGetValue("fetch", out var features))
             throw new NotSupportedException("The server does not support fetch.");
+        if ((depth.HasValue || shallow?.Count > 0) && !features.Contains("shallow"))
+            throw new NotSupportedException("The server does not support shallow history.");
+        var boundaries = new HashSet<Hash>();
         // Without thin-pack every delta can be resolved inside this pack.
         var arguments = new List<string> { "ofs-delta" };
         if (includeTags)
             arguments.Add("include-tag");
+        if (shallow != null)
+            arguments.AddRange(shallow.Select(id => "shallow " + id));
+        if (depth is { } limit)
+            arguments.Add("deepen " + limit.ToString(System.Globalization.CultureInfo.InvariantCulture));
         arguments.AddRange(wants.Distinct().Select(id => "want " + id));
         arguments.AddRange(haves.Distinct().Select(id => "have " + id));
         arguments.Add("done");
@@ -172,7 +180,22 @@ internal sealed class UploadPack
         {
             await RequestAsync(Packets.Command("fetch", formatName, arguments), async packets =>
             {
-                if (await packets.ReadAsync(ct) <= 0 || packets.Text() != "packfile")
+                await packets.ReadAsync(ct);
+                if (packets.Text() == "shallow-info")
+                {
+                    while (await packets.ReadAsync(ct) != Packets.Delimiter)
+                    {
+                        var line = packets.Text();
+                        if (!line.StartsWith("shallow ", StringComparison.Ordinal))
+                            throw new InvalidDataException("Unexpected shallow boundary change.");
+                        var boundary = ReadId(line.Substring(8));
+                        if (!depth.HasValue && shallow?.Contains(boundary) != true)
+                            throw new NotSupportedException("The server requires a new shallow boundary.");
+                        boundaries.Add(boundary);
+                    }
+                    await packets.ReadAsync(ct);
+                }
+                if (packets.Text() != "packfile")
                     throw new InvalidDataException("Expected a packfile section.");
                 while (await packets.ReadAsync(ct) != Packets.Flush)
                 {
@@ -199,6 +222,6 @@ internal sealed class UploadPack
         var name = "pack-" + digest;
         File.Move(pack, Path.Combine(directory, name + ".pack"));
         File.Move(index, Path.Combine(directory, name + ".idx"));
-        return name;
+        return (name, boundaries);
     }
 }

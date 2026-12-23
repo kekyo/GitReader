@@ -19,6 +19,8 @@ if (args[0] == "clone")
     var options = new CloneOptions
     {
         Checkout = args.Contains("--checkout"),
+        Depth = args.FirstOrDefault(x => x.StartsWith("--depth=")) is { } depth ?
+            int.Parse(depth.Substring(8)) : null,
         Branch = args.FirstOrDefault(x => x.StartsWith("--branch="))?.Substring(9),
         SingleBranch = args.Contains("--single")
     };

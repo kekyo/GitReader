@@ -26,7 +26,7 @@ internal static class TrackingUpdate
         ct.ThrowIfCancellationRequested();
         var git = Path.Combine(Path.GetFullPath(path), ".git");
         foreach (var component in new[] { "", "config", "gitreader-fetch", "packed-refs",
-            "refs", "refs/remotes", "refs/remotes/origin", "objects", "objects/pack" })
+            "refs", "refs/remotes", "refs/remotes/origin", "objects", "objects/pack", "shallow" })
             RejectLink(Path.Combine(git, component));
         var marker = Path.Combine(git, "gitreader-fetch");
         if (!File.Exists(marker) || !File.Exists(Path.Combine(git, "config")) ||
@@ -63,7 +63,7 @@ internal static class TrackingUpdate
         // Keep incoming indexes outside objects/pack, even during cancellation.
         using var stage = new NewDirectory(Path.Combine(git, "objects/incoming"));
         using var keep = wants.Count == 0 ? null :
-            await ReceiveAsync(client, stage.Root, git, wants, initial.Values, ct);
+            await ReceiveAsync(client, stage.Root, git, wants, initial.Values, repository.shallowCommits, ct);
 
         // Reopen after installing the index so object lookups see both sets of packs.
         using var current = await factory.OpenPrimitiveAsync(path, ct);
@@ -98,9 +98,9 @@ internal static class TrackingUpdate
     }
 
     private static async Task<LockFile> ReceiveAsync(UploadPack client, string stage, string git,
-        List<Hash> wants, IEnumerable<Hash> haves, CancellationToken ct)
+        List<Hash> wants, IEnumerable<Hash> haves, HashSet<Hash>? shallow, CancellationToken ct)
     {
-        var name = await client.DownloadAsync(stage, wants, haves, ct);
+        var (name, _) = await client.DownloadAsync(stage, wants, haves, ct, shallow: shallow);
         var source = Path.Combine(stage, name);
         var target = Path.Combine(git, "objects/pack", name);
         var keep = new LockFile(target + ".keep");

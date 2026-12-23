@@ -155,6 +155,24 @@ internal static class RepositoryAccessor
         // Must set remote URLs before reading FETCH_HEAD.
         var format = await RepositoryConfig.ReadAsync(repository, ct);
         repository.InitializeObjects(format.ObjectFormat);
+        // Shallow boundaries belong to the common object store, including
+        // when this repository was opened through a linked worktree.
+        var path = repository.fileSystem.Combine(repository.GitPath, "shallow");
+        if (await repository.fileSystem.IsFileExistsAsync(path, ct))
+        {
+            using var stream = await repository.fileSystem.OpenAsync(path, false, ct);
+            var reader = new AsyncTextReader(stream);
+            var boundaries = new HashSet<Hash>();
+            while (await reader.ReadLineAsync(ct) is { } line)
+            {
+                ct.ThrowIfCancellationRequested();
+                var id = format.ObjectFormat.ReadHash(line);
+                if (id.IsZero)
+                    throw new InvalidDataException("Invalid shallow boundary.");
+                boundaries.Add(id);
+            }
+            repository.shallowCommits = boundaries;
+        }
         repository.references = format.RefStorage == RefStorage.Reftable ?
             await ReftableStore.OpenAsync(repository, ct) :
             await FileReferenceStore.OpenAsync(repository, ct);
@@ -424,6 +442,10 @@ internal static class RepositoryAccessor
 
         if (tree is { } t && author is { } a && committer is { } c)
         {
+            // Parse and validate the original parent IDs but expose a shallow
+            // boundary as a root to both primitive and structured traversals.
+            if (repository.shallowCommits?.Contains(hash) == true)
+                parents.Clear();
             return new(hash, t, a, c, parents, message);
         }
         else

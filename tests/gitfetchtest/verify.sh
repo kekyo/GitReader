@@ -102,6 +102,13 @@ for hash in sha1 sha256; do
             git -C "$dest-work" fsck --full --strict
             test -z "$(git -C "$dest-work" status --porcelain)"
             test "$(git -C "$dest-work" write-tree)" = "$(git -C "$repo" rev-parse 'HEAD^{tree}')"
+            client clone "$url" "$dest-shallow" --depth=1 --single --checkout
+            git -C "$dest-shallow" fsck --full --strict
+            test "$(cat "$dest-shallow/.git/shallow")" = "$head"
+            test "$(git -C "$dest-shallow" rev-list --count HEAD)" = 1
+            client read "$dest-shallow" >local
+            test "$(grep -c '^commit ' local)" = 1
+            cmp "$dest-shallow/f1" "$repo/f1"
         done <addresses
 
         echo Updated >> "$repo/hello"
@@ -132,6 +139,14 @@ for hash in sha1 sha256; do
             client fetch "$dest-work"
             sha256sum -c --quiet work
             test -z "$(git -C "$dest-work" status --porcelain)"
+            client fetch "$dest-shallow"
+            git -C "$dest-shallow" fsck --full --strict
+            test "$(git -C "$dest-shallow" rev-list --count origin/trunk)" = 2
+            client clone "$address/$hash-$format" "$dest-two" --depth=2 --single --primitive
+            git -C "$dest-two" fsck --full --strict
+            test "$(git -C "$dest-two" rev-list --count HEAD)" = 2
+            client read "$dest-two" >local
+            test "$(grep -c '^commit ' local)" = 2
         done <addresses
     done
 done
