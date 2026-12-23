@@ -217,7 +217,7 @@ public sealed class PackLookupTests
         var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
         foreach (var i in new[] { 0, 1, 32768, 65534, 65535, 65536 })
         {
-            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20), out var offset), Is.True);
+            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20, ObjectFormat.Sha1), out var offset), Is.True);
             Assert.That(offset, Is.EqualTo(12 + i % 200));
         }
         Assert.That(index.TryGetValue(Id(1, 0), out _), Is.False);
@@ -246,7 +246,7 @@ public sealed class PackLookupTests
         var index = await IndexReader.ReadIndexAsync("test.idx", fs, new BufferPool(), default);
         foreach (var i in new[] { 0, 1, 255, 256, 32767, 32768, 65535 })
         {
-            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20), out var offset), Is.True);
+            Assert.That(index.TryGetValue(new Hash(data, 1032 + i * 20, ObjectFormat.Sha1), out var offset), Is.True);
             Assert.That(offset, Is.EqualTo(12 + i % 200));
         }
         Assert.That(index.TryGetValue(Id(255, 1), out _), Is.False);

@@ -83,7 +83,7 @@ public sealed class ReftableHistoryTests
         Assert.That(await primitive.GetBranchAllHeadReferenceAsync("old"), Is.Empty);
         var logs = await primitive.GetRelatedReflogsAsync(head);
         Assert.That(logs.Select(l => l.Message), Is.EqualTo(new[] { "", "日本語 😀", longMessage }));
-        Assert.That(logs.Select(l => l.Old), Is.EqualTo(new[] { default(Hash), new Hash(Oid(1)), new Hash(Oid(2)) }));
+        Assert.That(logs.Select(l => l.Old), Is.EqualTo(new[] { Hash.Zero(ObjectFormat.Sha1), new Hash(Oid(1)), new Hash(Oid(2)) }));
         Assert.That(logs.Select(l => l.Current), Is.EqualTo(new[] { new Hash(Oid(1)), new Hash(Oid(2)), head.Target }));
         Assert.That(logs[2].Committer.RawFormat, Is.EqualTo("Git Reader <reader@example.com> 1699999900 -0330"));
         var stashes = await primitive.GetStashesAsync();

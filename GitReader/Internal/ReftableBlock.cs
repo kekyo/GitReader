@@ -165,7 +165,7 @@ internal sealed class ReftableBlock
     }
 
     private Hash ReadHash() =>
-        new(buffer, Take(Hash.Size));
+        new(buffer, Take(ObjectFormat.Sha1.ByteLength()), ObjectFormat.Sha1);
 
     public void ReadIndex(Section section, CancellationToken ct)
     {
@@ -254,7 +254,7 @@ internal sealed class ReftableBlock
             int minutes = unchecked((short)((buffer[offset] << 8) | buffer[offset + 1]));
             var message = ReadString().TrimEnd('\n', '\r');
             // Git preserves empty reflogs with an existence marker.
-            if (old.Equals(default(Hash)) && current.Equals(default(Hash)))
+            if (old.IsZero && current.IsZero)
             {
                 stack.AddLog(name, update, null);
                 continue;

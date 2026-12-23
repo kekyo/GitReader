@@ -49,6 +49,7 @@ internal sealed class ObjectAccessor : IDisposable
     private readonly IConcurrentScope concurrentScope;
     private readonly IFileSystem fileSystem;
     private readonly FileStreamCache fileStreamCache;
+    private readonly ObjectFormat format;
     private readonly string objectsBasePath;
     private readonly string packedBasePath;
     private readonly AsyncLock locker = new();
@@ -65,8 +66,9 @@ internal sealed class ObjectAccessor : IDisposable
         IConcurrentScope concurrentScope,
         IFileSystem fileSystem,
         FileStreamCache fileStreamCache,
-        string gitPath)
+        string gitPath, ObjectFormat format)
     {
+        this.format = format;
         this.pool = pool;
         this.concurrentScope = concurrentScope;
         this.fileSystem = fileSystem;
@@ -80,6 +82,12 @@ internal sealed class ObjectAccessor : IDisposable
         this.streamLRUCacheExhaustTimer =
             new(this.ExhaustStreamCache, null,
                 Utilities.Infinite, Utilities.Infinite);
+    }
+
+    private void ValidateHash(Hash hash)
+    {
+        if (hash.Format != format)
+            throw new ArgumentException($"Expected a {format} object ID.", nameof(hash));
     }
 
     public void Dispose()
@@ -544,7 +552,7 @@ internal sealed class ObjectAccessor : IDisposable
                         using var hashCode = this.pool.Take(20);
                         Array.Copy(preloadBuffer, preloadIndex, hashCode, 0, hashCode.Length);
                         preloadIndex += hashCode.Length;
-                        var referenceHash = new Hash(hashCode, 0);
+                        var referenceHash = new Hash(hashCode, 0, format);
 
                         var stream = new ConcatStream(
                             new PreloadedStream(preloadBuffer.Detach(), preloadIndex, read),
@@ -689,6 +697,7 @@ internal sealed class ObjectAccessor : IDisposable
     public async Task<ObjectTypes?> GetObjectTypeAsync(Hash hash, CancellationToken ct)
 #endif
     {
+        ValidateHash(hash);
         HashSet<Hash>? seen = null;
         using var header = this.pool.Take(32); // size varint plus a 20-byte base ID
         while (true)
@@ -757,7 +766,7 @@ internal sealed class ObjectAccessor : IDisposable
                 {
                     throw new InvalidDataException($"Circular delta reference: {hash}");
                 }
-                hash = new Hash(header, i);
+                hash = new Hash(header, i, format);
                 break;
             }
         }
@@ -773,6 +782,7 @@ internal sealed class ObjectAccessor : IDisposable
         Hash hash, bool disableCaching, CancellationToken ct)
 #endif
     {
+        ValidateHash(hash);
         var objectPath = this.GetObjectPath(hash);
 
         if (await this.fileSystem.IsFileExistsAsync(objectPath, ct))

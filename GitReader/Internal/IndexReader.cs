@@ -47,9 +47,9 @@ internal sealed class PackIndex
         {
             var mid = lo + (hi - lo) / 2;
             var block = ids[mid / IdsPerBlock];
-            var start = mid % IdsPerBlock * Hash.Size;
+            var start = mid % IdsPerBlock * ObjectFormat.Sha1.ByteLength();
             var diff = 0;
-            for (var i = 0; i < Hash.Size; i++)
+            for (var i = 0; i < ObjectFormat.Sha1.ByteLength(); i++)
             {
                 diff = key[i] - block[start + i];
                 if (diff != 0)
@@ -96,7 +96,7 @@ internal static class IndexReader
             fixed (byte* start = block)
             {
                 var end = start + block.Length;
-                for (var p = start; p < end; p += Hash.Size)
+                for (var p = start; p < end; p += ObjectFormat.Sha1.ByteLength())
                 {
                     var next = (p[0] << 8) | p[1];
                     if (next < prefix)
@@ -176,7 +176,7 @@ internal static class IndexReader
 
         // Take object count from last fanout entry.
         var count = bounds[256];
-        if (fs.CanSeek && fs.Length - fs.Position < (long)count * (Hash.Size + 8) + 2 * Hash.Size)
+        if (fs.CanSeek && fs.Length - fs.Position < (long)count * (ObjectFormat.Sha1.ByteLength() + 8) + 2 * ObjectFormat.Sha1.ByteLength())
             Throw(5);
 
         // Read hash table. These blocks belong to the immutable index, not
@@ -185,7 +185,7 @@ internal static class IndexReader
         for (var i = 0; i < ids.Length; i++)
         {
             var n = Math.Min(PackIndex.IdsPerBlock, count - i * PackIndex.IdsPerBlock);
-            var block = new byte[n * Hash.Size];
+            var block = new byte[n * ObjectFormat.Sha1.ByteLength()];
             await ReadFullyAsync(block, block.Length, 6);
             ids[i] = block;
         }
@@ -201,7 +201,7 @@ internal static class IndexReader
         else
         {
             byte Prefix(int index) =>
-                ids[index / PackIndex.IdsPerBlock][index % PackIndex.IdsPerBlock * Hash.Size];
+                ids[index / PackIndex.IdsPerBlock][index % PackIndex.IdsPerBlock * ObjectFormat.Sha1.ByteLength()];
 
             for (var i = 0; i < 256; i++)
             {
@@ -246,7 +246,7 @@ internal static class IndexReader
             }
         }
         if (largeCount > int.MaxValue / 8 ||
-            (fs.CanSeek && fs.Length - fs.Position < (long)largeCount * 8 + 2 * Hash.Size))
+            (fs.CanSeek && fs.Length - fs.Position < (long)largeCount * 8 + 2 * ObjectFormat.Sha1.ByteLength()))
             Throw(9);
         if (largeCount != 0 && largest >= largeCount)
             Throw(10);

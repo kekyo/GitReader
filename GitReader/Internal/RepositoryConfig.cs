@@ -18,6 +18,10 @@ using System.Threading.Tasks;
 
 namespace GitReader.Internal;
 
+internal enum RefStorage { Files, Reftable }
+
+internal readonly record struct RepositoryFormat(ObjectFormat ObjectFormat, RefStorage RefStorage);
+
 internal sealed class RepositoryConfig
 {
     private readonly Dictionary<string, string?> format = new();
@@ -26,7 +30,7 @@ internal sealed class RepositoryConfig
 
     // Format negotiation uses the repository's own config, including for submodules.
     // Collect the settings first: the extensions section can precede core.
-    public static async Task<bool> ReadAsync(Repository repository, CancellationToken ct)
+    public static async Task<RepositoryFormat> ReadAsync(Repository repository, CancellationToken ct)
     {
         var path = repository.fileSystem.Combine(repository.GitPath, "config");
         using var stream = await repository.fileSystem.OpenAsync(path, false, ct);
@@ -101,7 +105,11 @@ internal sealed class RepositoryConfig
 
         config.Validate();
         repository.remoteUrls = config.remotes;
-        return config.format.TryGetValue("extensions.refstorage", out var storage) && storage == "reftable";
+        return new(
+            config.format.TryGetValue("extensions.objectformat", out var format) && format == "sha256" ?
+                ObjectFormat.Sha256 : ObjectFormat.Sha1,
+            config.format.TryGetValue("extensions.refstorage", out var storage) && storage == "reftable" ?
+                RefStorage.Reftable : RefStorage.Files);
     }
 
     private static bool Continues(string line)
@@ -279,7 +287,7 @@ internal sealed class RepositoryConfig
             }
 
             if (key == "extensions.noop-v1" ||
-                key == "extensions.objectformat" && value == "sha1" ||
+                key == "extensions.objectformat" && (value == "sha1" || value == "sha256") ||
                 key == "extensions.objectstorage" && value == "files" ||
                 (key == "extensions.relativeworktrees" || key == "extensions.submodulepathconfig") &&
                     !ReadBoolean(key, value) ||

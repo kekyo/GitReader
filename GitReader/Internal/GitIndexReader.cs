@@ -117,7 +117,7 @@ internal static class GitIndexReader
             var fileSize = BitConverter.ToUInt32(entryBuffer, 36);
 
             // Object hash (20 bytes)
-            var objectHash = new Hash(entryBuffer, 40);
+            var objectHash = new Hash(entryBuffer, 40, repository.ObjectFormat);
 
             // Flags (2 bytes, big-endian)
             Utilities.MakeBigEndian(entryBuffer, 60, 2);

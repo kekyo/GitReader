@@ -146,8 +146,9 @@ internal static class RepositoryAccessor
     public static async Task InitializeAsync(Repository repository, CancellationToken ct)
     {
         // Must set remote URLs before reading FETCH_HEAD.
-        var reftable = await RepositoryConfig.ReadAsync(repository, ct);
-        repository.references = reftable ?
+        var format = await RepositoryConfig.ReadAsync(repository, ct);
+        repository.InitializeObjects(format.ObjectFormat);
+        repository.references = format.RefStorage == RefStorage.Reftable ?
             await ReftableStore.OpenAsync(repository, ct) :
             await FileReferenceStore.OpenAsync(repository, ct);
     }
@@ -580,7 +581,7 @@ internal static class RepositoryAccessor
                         $"Invalid tree object format: Step=5");
                 }
 
-                var dataHash = new Hash(buffer, index);
+                var dataHash = new Hash(buffer, index, repository.ObjectFormat);
                 index += 20;
 
                 children.Add(new(dataHash, nameString, modeFlags));

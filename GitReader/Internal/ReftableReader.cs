@@ -254,7 +254,7 @@ internal static class ReftableReader
         var logs = Position(3);
         var logIndex = Position(4);
         var abbreviation = footer[headerSize + 15] & 31;
-        if (objects != 0 && (abbreviation < 2 || abbreviation > Hash.Size))
+        if (objects != 0 && (abbreviation < 2 || abbreviation > ObjectFormat.Sha1.ByteLength()))
         {
             throw new InvalidDataException("Invalid reftable object ID length.");
         }

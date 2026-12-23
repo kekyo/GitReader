@@ -14,37 +14,51 @@ using System.Runtime.InteropServices;
 namespace GitReader;
 
 /// <summary>
-/// Represents a Git object hash value (SHA-1).
+/// Represents a Git object ID in its repository's hash format.
 /// </summary>
 [DebuggerDisplay("{PrettyPrint}")]
 [StructLayout(LayoutKind.Sequential, Pack = 1)]
-public unsafe struct Hash : IEquatable<Hash>
+public readonly unsafe struct Hash : IEquatable<Hash>
 {
-    /// <summary>
-    /// The size of the hash in bytes (20 bytes for SHA-1).
-    /// </summary>
-    public static readonly int Size = 20;
+    // Keep the ID inline in Git byte order. Unused bytes are always zero.
+    private readonly long hashCode0;
+    private readonly long hashCode8;
+    private readonly long hashCode16;
+    private readonly long hashCode24;
 
-    private long hashCode0;
-    private long hashCode8;
-    private int hashCode16;
+    /// <summary>Gets the object format, or Unspecified for a default value.</summary>
+    public ObjectFormat Format { get; }
+
+    /// <summary>Gets the number of ID bytes, or zero for a default value.</summary>
+    public int ByteLength => Format == ObjectFormat.Unspecified ? 0 : Format.ByteLength();
+
+    /// <summary>Gets whether this is an all-zero ID of a known format.</summary>
+    public bool IsZero => Format != ObjectFormat.Unspecified &&
+        (hashCode0 | hashCode8 | hashCode16 | hashCode24) == 0;
+
+    private Hash(ObjectFormat format)
+    {
+        this = default;
+        Format = format;
+    }
+
+    /// <summary>Creates the all-zero ID of the specified format.</summary>
+    /// <param name="format">The repository's object format.</param>
+    /// <returns>The zero ID used, for example, in a new reference's reflog.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The format is unspecified or unknown.</exception>
+    public static Hash Zero(ObjectFormat format)
+    {
+        _ = format.ByteLength();
+        return new Hash(format);
+    }
 
     /// <summary>
     /// Initializes a new instance of the Hash struct from a byte array.
     /// </summary>
-    /// <param name="hashCode">The byte array containing the hash value. Must be exactly 20 bytes long.</param>
-    /// <exception cref="ArgumentException">Thrown when the hash array is not exactly 20 bytes.</exception>
-    public Hash(byte[] hashCode)
+    /// <param name="hashCode">A complete 20-byte SHA-1 or 32-byte SHA-256 ID.</param>
+    /// <exception cref="ArgumentException">The array does not contain one complete ID.</exception>
+    public Hash(byte[] hashCode) : this(hashCode, 0, ObjectFormats.FromByteLength(hashCode.Length))
     {
-        if (hashCode.Length != Hash.Size)
-        {
-            throw new ArgumentException("Invalid hash size.", nameof(hashCode));
-        }
-
-        fixed (void* pl = &this.hashCode0)
-        {
-            Marshal.Copy(hashCode, 0, (nint)pl, 20);
-        }
     }
 
     /// <summary>
@@ -52,47 +66,39 @@ public unsafe struct Hash : IEquatable<Hash>
     /// </summary>
     /// <param name="hashCode">The byte array containing the hash value.</param>
     /// <param name="offset">The offset in the array where the hash begins.</param>
-    /// <exception cref="ArgumentException">Thrown when the offset is negative or fewer than 20 bytes remain.</exception>
-    public Hash(byte[] hashCode, int offset)
+    /// <param name="format">The format determining the number of bytes to read.</param>
+    /// <exception cref="ArgumentException">The format or the requested byte range is invalid.</exception>
+    public Hash(byte[] hashCode, int offset, ObjectFormat format) : this(format)
     {
-        if (offset < 0 || hashCode.Length - offset < Hash.Size)
+        if (format == ObjectFormat.Unspecified || offset < 0 || hashCode.Length - offset < ByteLength)
         {
-            throw new ArgumentException("Invalid hash size.");
+            throw new ArgumentException("Invalid hash size.", nameof(hashCode));
         }
 
         fixed (void* pl = &this.hashCode0)
         {
-            Marshal.Copy(hashCode, offset, (nint)pl, 20);
+            Marshal.Copy(hashCode, offset, (nint)pl, ByteLength);
         }
     }
 
     /// <summary>
     /// Initializes a new instance of the Hash struct from a hexadecimal string representation.
     /// </summary>
-    /// <param name="hashString">The hexadecimal string representation of the hash (40 characters).</param>
+    /// <param name="hashString">The complete 40- or 64-character hexadecimal ID.</param>
     /// <exception cref="ArgumentException">Thrown when the hash string is invalid.</exception>
-    public Hash(string hashString)
-    {
-        fixed (void* pl = &this.hashCode0)
-        {
-            if (!TryParse(hashString, (byte*)pl))
-            {
-                throw new ArgumentException("Invalid hash string.");
-            }
-        }
-    }
+    public Hash(string hashString) => this = Parse(hashString);
 
     /// <summary>
     /// Gets the hash value as a byte array.
     /// </summary>
-    public readonly byte[] HashCode
+    public byte[] HashCode
     {
         get
         {
-            var hashCode = new byte[20];
+            var hashCode = new byte[ByteLength];
             fixed (void* p = &this.hashCode0)
             {
-                Marshal.Copy((nint)p, hashCode, 0, 20);
+                Marshal.Copy((nint)p, hashCode, 0, hashCode.Length);
             }
             return hashCode;
         }
@@ -106,12 +112,14 @@ public unsafe struct Hash : IEquatable<Hash>
     /// </summary>
     /// <param name="rhs">The Hash to compare with the current Hash.</param>
     /// <returns>true if the specified Hash is equal to the current Hash; otherwise, false.</returns>
-    public readonly bool Equals(Hash rhs) =>
+    public bool Equals(Hash rhs) =>
         this.hashCode0 == rhs.hashCode0 &&
         this.hashCode8 == rhs.hashCode8 &&
-        this.hashCode16 == rhs.hashCode16;
+        this.hashCode16 == rhs.hashCode16 &&
+        this.hashCode24 == rhs.hashCode24 &&
+        this.Format == rhs.Format;
 
-    readonly bool IEquatable<Hash>.Equals(Hash rhs) =>
+    bool IEquatable<Hash>.Equals(Hash rhs) =>
         this.Equals(rhs);
 
     /// <summary>
@@ -119,32 +127,21 @@ public unsafe struct Hash : IEquatable<Hash>
     /// </summary>
     /// <param name="obj">The object to compare with the current Hash.</param>
     /// <returns>true if the specified object is equal to the current Hash; otherwise, false.</returns>
-    public readonly override bool Equals(object? obj) =>
+    public override bool Equals(object? obj) =>
         obj is Hash rhs && this.Equals(rhs);
 
     /// <summary>
     /// Returns the hash code for this instance.
     /// </summary>
     /// <returns>A 32-bit signed integer that is the hash code for this instance.</returns>
-    public readonly override int GetHashCode()
-    {
-        fixed (void* p = &this.hashCode0)
-        {
-            int* pi = (int*)p;
-            var sum = *pi++;    // sizeof(int) * 5 = 20
-            sum ^= *pi++;
-            sum ^= *pi++;
-            sum ^= *pi++;
-            sum ^= *pi++;
-            return sum;
-        }
-    }
+    public override int GetHashCode() =>
+        (hashCode0 ^ hashCode8 ^ hashCode16 ^ hashCode24).GetHashCode() ^ (int)Format;
 
     /// <summary>
     /// Returns a string representation of the hash in lowercase hexadecimal format.
     /// </summary>
     /// <returns>A lowercase hexadecimal string representation of the hash.</returns>
-    public readonly override string ToString() =>
+    public override string ToString() =>
         BitConverter.ToString(this.HashCode).
         Replace("-", string.Empty).
         ToLowerInvariant();
@@ -152,9 +149,9 @@ public unsafe struct Hash : IEquatable<Hash>
     /// <summary>
     /// Implicitly converts a byte array to a Hash.
     /// </summary>
-    /// <param name="hashCode">The 20-byte SHA-1 value to convert.</param>
+    /// <param name="hashCode">The SHA-1 or SHA-256 value to convert.</param>
     /// <returns>A Hash instance created from the byte array.</returns>
-    /// <exception cref="ArgumentException">Thrown when the array is not exactly 20 bytes.</exception>
+    /// <exception cref="ArgumentException">Thrown when the array is not exactly 20 or 32 bytes.</exception>
     public static implicit operator Hash(byte[] hashCode) =>
         new(hashCode);
     
@@ -168,11 +165,6 @@ public unsafe struct Hash : IEquatable<Hash>
 
     private static bool TryParse(string hashString, byte* pl)
     {
-        if (hashString.Length != (20 * 2))
-        {
-            return false;
-        }
-
         static bool TryParseHexNumber(char ch, out byte value)
         {
             if (ch >= '0' && ch <= '9')
@@ -197,7 +189,7 @@ public unsafe struct Hash : IEquatable<Hash>
             }
         }
 
-        for (var index = 0; index < 40; index += 2)
+        for (var index = 0; index < hashString.Length; index += 2)
         {
             var ch1 = hashString[index];
             if (!TryParseHexNumber(ch1, out var v1))
@@ -224,15 +216,38 @@ public unsafe struct Hash : IEquatable<Hash>
     /// <param name="hashString">The hexadecimal string to parse.</param>
     /// <param name="hash">When this method returns, contains the parsed Hash if the conversion succeeded, or a default Hash if the conversion failed.</param>
     /// <returns>true if the conversion succeeded; otherwise, false.</returns>
-    public static bool TryParse(string hashString, out Hash hash)
-    {
-        hash = default;
+    public static bool TryParse(string hashString, out Hash hash) =>
+        TryParse(hashString, ObjectFormats.FromByteLength((hashString?.Length ?? 0) / 2), out hash);
 
-        fixed (void* pl = &hash.hashCode0)
+    /// <summary>Tries to parse a complete ID in the specified format.</summary>
+    /// <param name="hashString">The hexadecimal object ID.</param>
+    /// <param name="format">The required object format.</param>
+    /// <param name="hash">The parsed ID, or the default value on failure.</param>
+    /// <returns>True if both the length and the digits are valid.</returns>
+    public static bool TryParse(string hashString, ObjectFormat format, out Hash hash)
+    {
+        if (format is ObjectFormat.Sha1 or ObjectFormat.Sha256 &&
+            hashString != null && hashString.Length == format.ByteLength() * 2)
         {
-            return TryParse(hashString, (byte*)pl);
+            var value = new Hash(format);
+            if (TryParse(hashString, (byte*)&value))
+            {
+                hash = value;
+                return true;
+            }
         }
+        hash = default;
+        return false;
     }
+
+    /// <summary>Parses a complete ID in the specified format.</summary>
+    /// <param name="hashString">The hexadecimal object ID.</param>
+    /// <param name="format">The required object format.</param>
+    /// <returns>The parsed ID.</returns>
+    /// <exception cref="ArgumentException">The ID is invalid for the format.</exception>
+    public static Hash Parse(string hashString, ObjectFormat format) =>
+        TryParse(hashString, format, out var hash) ?
+            hash : throw new ArgumentException("Invalid hash string.", nameof(hashString));
 
     /// <summary>
     /// Parses a hexadecimal string representation to a Hash.
@@ -248,7 +263,7 @@ public unsafe struct Hash : IEquatable<Hash>
     /// Deconstructs a Hash into its byte array representation.
     /// </summary>
     /// <param name="hashCode">The byte array representation of the hash.</param>
-    public readonly void Deconstruct(
+    public void Deconstruct(
         out byte[] hashCode) =>
         hashCode = this.HashCode;
 
@@ -256,7 +271,7 @@ public unsafe struct Hash : IEquatable<Hash>
     /// Deconstructs a Hash into its string representation.
     /// </summary>
     /// <param name="hashString">The string representation of the hash.</param>
-    public readonly void Deconstruct(
+    public void Deconstruct(
         out string hashString) =>
         hashString = this.ToString();
 }
