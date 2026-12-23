@@ -56,11 +56,14 @@ jobs:
     - name: Build
       run: dotnet build -p:Configuration=Release -p:Platform="Any CPU" -p:RestoreNoCache=True -p:BuildIdentifier=${GITHUB_RUN_NUMBER} GitReader.sln
 
-    - name: Build NuGet packages
+    - name: Build NuGet package
       run: dotnet pack -p:Configuration=Release -p:Platform="Any CPU" -p:BuildIdentifier=${GITHUB_RUN_NUMBER} -o artifacts GitReader.sln
 
     #-----------------------------------------------------------------------
     # Test
+
+    - name: Verify package contents and run external consumers
+      run: bash tests/package/verify.sh artifacts
 
     - name: Test .NET
       run: |
@@ -74,7 +77,7 @@ jobs:
         # VSTest in the .NET 11 SDK dropped Mono support. Scope the .NET 10 SDK to this step.
         cd "$(mktemp -d "$RUNNER_TEMP/net48.XXXXXX")"
         dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
-        dotnet test "$GITHUB_WORKSPACE"/*.Tests/bin/Release/net48/*.Tests.dll --logger "console;verbosity=normal"
+        dotnet test "$GITHUB_WORKSPACE/GitReader.Tests/bin/Release/net48/GitReader.Tests.dll" --logger "console;verbosity=normal"
       timeout-minutes: 10
 
     - name: Check Git repository formats on Mono and .NET
