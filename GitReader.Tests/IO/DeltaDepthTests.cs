@@ -50,9 +50,9 @@ public sealed class DeltaDepthTests
     public async Task ConcurrentFormats()
     {
         using var sha1 = await Repository.Factory.OpenStructureAsync(
-            RepositoryTestsSetUp.GetBasePath("delta-depth"));
+            TestUtilities.GetDeltaRepositoryPath(ObjectFormat.Sha1, "files"));
         using var sha256 = await Repository.Factory.OpenStructureAsync(
-            RepositoryTestsSetUp.GetBasePath("delta-formats/sha256-reftable"));
+            TestUtilities.GetDeltaRepositoryPath(ObjectFormat.Sha256, "reftable"));
         var a = sha1.Tags["ref10"].ObjectHash;
         var b = sha256.Tags["ref10"].ObjectHash;
         Assert.That(a.Format, Is.EqualTo(ObjectFormat.Sha1));
@@ -72,15 +72,17 @@ public sealed class DeltaDepthTests
     /// <summary>Read a tagged blob by offset or by object ID through a chain of deltas.</summary>
     [Test]
     public async Task ReadBlob(
-        [Values("delta-depth", "delta-formats/sha1-reftable",
-            "delta-formats/sha256-files", "delta-formats/sha256-reftable")] string artifact,
+        [Values(ObjectFormat.Sha1, ObjectFormat.Sha256)] ObjectFormat format,
+        [Values("files", "reftable")] string storage,
         [Values("ofs", "ref")] string prefix, [Values("00", "01", "10", "50")] string depth)
     {
         using var repository = await Repository.Factory.OpenPrimitiveAsync(
-            RepositoryTestsSetUp.GetBasePath(artifact));
+            TestUtilities.GetDeltaRepositoryPath(format, storage));
+        Assert.That(repository.ObjectFormat, Is.EqualTo(format));
         var reference = await repository.GetTagReferenceAsync(prefix + depth);
         var tag = await repository.GetTagAsync(reference);
         Assert.That(tag.Type, Is.EqualTo(ObjectTypes.Blob));
+        Assert.That(tag.Hash.Format, Is.EqualTo(format));
         Assert.That(tag.Hash, Is.EqualTo(reference.ObjectOrCommitHash));
         using var stream = await repository.OpenBlobAsync(tag.Hash);
         using var reader = new StreamReader(stream);
